@@ -15,7 +15,7 @@ on:
       - develop
 
 env:
-  IMAGE_NAME: ghcr.io/ianreyescollao/eva2-devops
+  IMAGE_NAME: ghcr.io/ianreyescollao/eva3-devops
 
 jobs:
 
