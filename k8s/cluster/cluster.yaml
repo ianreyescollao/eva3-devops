@@ -22,7 +22,7 @@ availabilityZones:
   - us-east-1b
 
 iam:
-  serviceRoleARN: arn:aws:iam::<ACCOUNT_ID>:role/LabRole
+  serviceRoleARN: arn:aws:iam::065027414222:role/LabRole
   withOIDC: false
 
 managedNodeGroups:
@@ -35,7 +35,7 @@ managedNodeGroups:
     labels:
       proyecto: cocinapp
     iam:
-      instanceRoleARN: arn:aws:iam::<ACCOUNT_ID>:role/LabRole
+      instanceRoleARN: arn:aws:iam::065027414222:role/LabRole
 
 cloudWatch:
   clusterLogging:
