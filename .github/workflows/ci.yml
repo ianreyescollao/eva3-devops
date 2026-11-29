@@ -148,8 +148,8 @@ jobs:
           docker tag "$IMAGE_NAME:sha-${{ github.sha }}" msvc-ingrediente:latest
 
       # Descargar imagen de monitorizacion
-      - name: Descargar imagen de Prometheus
-        run: docker compose pull prometheus
+      - name: Descargar imagenes de monitorizacion
+        run: docker compose pull prometheus grafana
 
       - name: Levantar servicios con Docker Compose
         run: docker compose up -d --no-build --pull never
@@ -189,6 +189,23 @@ jobs:
 
           echo "ERROR: Prometheus no pudo recolectar metricas"
           docker compose logs prometheus
+          exit 1
+
+      - name: Prueba de humo - verificar Grafana
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/health \
+              | jq -e '.database == "ok"'; then
+              echo "Grafana OK - servicio operativo"
+              exit 0
+            fi
+      
+            echo "Esperando que Grafana inicie... ($i/30)"
+            sleep 5
+          done
+      
+          echo "ERROR: Grafana no respondio correctamente"
+          docker compose logs grafana
           exit 1
 
       - name: Mostrar estado de contenedores
