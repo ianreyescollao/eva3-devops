@@ -1,3 +1,4 @@
+
 name: CI - Calidad de Codigo
 
 on:
@@ -147,9 +148,9 @@ jobs:
           docker pull "$IMAGE_NAME:sha-${{ github.sha }}"
           docker tag "$IMAGE_NAME:sha-${{ github.sha }}" msvc-ingrediente:latest
 
-      # Descargar imagen de monitorizacion
+      # Descargar imagenes de monitorizacion
       - name: Descargar imagenes de monitorizacion
-        run: docker compose pull prometheus grafana
+        run: docker compose pull prometheus grafana loki alloy
 
       - name: Levantar servicios con Docker Compose
         run: docker compose up -d --no-build --pull never
@@ -191,6 +192,7 @@ jobs:
           docker compose logs prometheus
           exit 1
 
+      # Validar disponibilidad de Grafana
       - name: Prueba de humo - verificar Grafana
         run: |
           for i in $(seq 1 30); do
@@ -199,19 +201,61 @@ jobs:
               echo "Grafana OK - servicio operativo"
               exit 0
             fi
-      
+
             echo "Esperando que Grafana inicie... ($i/30)"
             sleep 5
           done
-      
+
           echo "ERROR: Grafana no respondio correctamente"
           docker compose logs grafana
           exit 1
 
+      # Validar disponibilidad de Loki y Alloy
+      - name: Prueba de humo - verificar Loki y Alloy
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/ready && \
+               curl -fsS http://localhost:12345/-/ready; then
+              echo "Loki y Alloy operativos"
+              exit 0
+            fi
+
+            echo "Esperando servicios de logs... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Loki o Alloy no disponibles"
+          docker compose logs loki alloy
+          exit 1
+
+      # Validar recoleccion real de logs
+      - name: Verificar recoleccion de logs en Loki
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/api/ingredientes
+
+            if curl -fsSG http://localhost:3100/loki/api/v1/query_range \
+              --data-urlencode 'query={job="msvc-ingrediente"}' \
+              --data-urlencode 'limit=10' \
+              | jq -e '.data.result | any(.values | length > 0)'; then
+              echo "Loki OK - logs recolectados correctamente"
+              exit 0
+            fi
+
+            echo "Esperando logs del microservicio... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Loki no pudo recolectar logs"
+          docker compose logs loki alloy msvc-ingrediente
+          exit 1
+
+      # Mostrar estado final
       - name: Mostrar estado de contenedores
         if: always()
         run: docker compose ps
 
+      # Limpiar entorno temporal de CI/CD
       - name: Bajar entorno de prueba
         if: always()
         run: docker compose down -v
