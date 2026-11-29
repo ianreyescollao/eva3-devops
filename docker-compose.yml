@@ -40,7 +40,7 @@ services:
     depends_on:
       - msvc-ingrediente
 
-  # Visualizacion de metricas con Grafana
+  # Visualizacion de metricas y logs con Grafana
   grafana:
     image: grafana/grafana:12.1.0
     container_name: grafana
@@ -54,6 +54,44 @@ services:
       - backend
     depends_on:
       - prometheus
+      - loki
+
+  # Almacenamiento centralizado de logs
+  loki:
+    image: grafana/loki:3.5.0
+    container_name: loki
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3100"
+    command:
+      - "-config.file=/etc/loki/loki.yml"
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    networks:
+      - backend
+
+  # Recoleccion automatica de logs de Docker
+  alloy:
+    image: grafana/alloy:v1.9.2
+    container_name: alloy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:12345:12345"
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    networks:
+      - backend
+    depends_on:
+      - loki
+      - msvc-ingrediente
 
 networks:
   backend:
@@ -63,3 +101,5 @@ volumes:
   h2-data:
   prometheus-data:
   grafana-data:
+  loki-data:
+  alloy-data:
