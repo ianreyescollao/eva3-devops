@@ -40,6 +40,21 @@ services:
     depends_on:
       - msvc-ingrediente
 
+  # Visualizacion de metricas con Grafana
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - backend
+    depends_on:
+      - prometheus
+
 networks:
   backend:
     driver: bridge
@@ -47,3 +62,4 @@ networks:
 volumes:
   h2-data:
   prometheus-data:
+  grafana-data:
