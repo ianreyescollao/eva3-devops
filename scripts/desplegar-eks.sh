@@ -97,11 +97,12 @@ fallar_con_rollback() {
   diagnostico
   if [ -n "$IMAGEN_ANTERIOR" ]; then
     log "Ejecutando rollback a: $IMAGEN_ANTERIOR"
-    kubectl -n "$NS" rollout undo "deployment/$APP"
+    kubectl -n "$NS" rollout undo "deployment/$APP" --to-revision=0 || \
+      kubectl -n "$NS" set image "deployment/$APP" "$APP=$IMAGEN_ANTERIOR"
     kubectl -n "$NS" rollout status "deployment/$APP" --timeout=300s
     log "Rollback completado; la version anterior sigue en servicio"
   else
-    log "No existe una revision anterior para rollback (primer despliegue)"
+    log "No existe una version anterior sana para rollback"
   fi
   publicar_metricas 0 "$(( $(date +%s) - INICIO ))"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -153,10 +154,16 @@ kubectl -n "$NS" create configmap grafana-dashboards \
 CONFIG_HASH="$(cat "$RAIZ"/k8s/observabilidad/*.yaml "$RAIZ"/monitoring/loki/loki.yml \
   "$RAIZ"/monitoring/grafana/provisioning/*/* | sha256sum | cut -c1-16)"
 
-# 3. Version actual, para rollback
-IMAGEN_ANTERIOR="$(kubectl -n "$NS" get deployment "$APP" \
+# 3. Version actual, para rollback: solo cuenta si estaba disponible y es distinta
+IMAGEN_ACTUAL="$(kubectl -n "$NS" get deployment "$APP" \
   -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
-log "Version en servicio antes del despliegue: ${IMAGEN_ANTERIOR:-ninguna}"
+DISPONIBLE="$(kubectl -n "$NS" get deployment "$APP" \
+  -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || true)"
+IMAGEN_ANTERIOR=""
+if [ -n "$IMAGEN_ACTUAL" ] && [ "$DISPONIBLE" = "True" ] && [ "$IMAGEN_ACTUAL" != "$IMAGE" ]; then
+  IMAGEN_ANTERIOR="$IMAGEN_ACTUAL"
+fi
+log "Version en servicio: ${IMAGEN_ACTUAL:-ninguna} (disponible: ${DISPONIBLE:-no})"
 
 # 4. Aplicar manifiestos
 INICIO=$(date +%s)
@@ -168,6 +175,13 @@ kubectl kustomize "$RAIZ/k8s" \
 
 kubectl -n "$NS" annotate deployment "$APP" --overwrite \
   kubernetes.io/change-cause="commit $COMMIT_SHA (run $RUN_ID)" >/dev/null
+
+# Misma imagen sobre un despliegue no disponible (ej. re-run tras una falla):
+# se fuerza un rollout nuevo para no heredar el plazo vencido del intento anterior
+if [ "$IMAGEN_ACTUAL" = "$IMAGE" ] && [ "$DISPONIBLE" != "True" ]; then
+  log "Reintento sobre la misma imagen: reiniciando rollout"
+  kubectl -n "$NS" rollout restart "deployment/$APP"
+fi
 
 # 5. Esperar el rollout del microservicio
 log "Esperando rollout de $APP (timeout $ROLLOUT_TIMEOUT)"
