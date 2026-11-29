@@ -420,3 +420,37 @@ La tabla relaciona las evidencias disponibles con los indicadores de la rúbrica
 | Auditoría del plano de control | CloudWatch Logs `/aws/eks/cocinapp-eks/cluster` |
 | Capturas | `Evidencia/eks/` |
 
+
+## 15. Declaración de uso de inteligencia artificial
+
+| Herramienta | Uso | Partes del proyecto |
+|---|---|---|
+| Claude (Anthropic), modelo Claude Opus 5.5 | Apoyo en la redacción de manifiestos Kubernetes, del script `scripts/desplegar-eks.sh`, del job `deploy-eks`, del workflow de pruebas de fallas y de la documentación de EKS (`docs/despliegue-eks.md` y secciones 5.1, 6, 8, 11, 13 y 14 de este README) | Despliegue en AWS EKS y documentación asociada |
+
+Criterios aplicados:
+
+- Todo el contenido generado fue revisado por el equipo antes de integrarse mediante Pull Request.
+- La configuración se validó ejecutando el pipeline y las pruebas de fallas sobre el clúster EKS; las evidencias están en `Evidencia/eks/`.
+- Las decisiones de diseño (una réplica por el uso de H2, `emptyDir` por las restricciones de IAM del Learner Lab, exposición de API y Grafana por LoadBalancer) fueron revisadas y aceptadas por el equipo.
+
+Referencia: Anthropic. (2026). *Claude* (modelo Claude Opus 5.5) [Modelo de lenguaje de gran tamaño]. https://claude.ai
+
+## 16. Conclusiones y reflexiones individuales
+
+### Conclusión del equipo
+
+La Evaluación 3 extendió el pipeline de la Evaluación 2 desde un flujo que solo construía y desplegaba a uno que también observa y protege. El microservicio expone métricas con Actuator, Prometheus las recolecta, Loki centraliza los logs y Grafana reúne en un dashboard tanto el estado de la aplicación como los indicadores del propio pipeline. SonarCloud, Trivy y la protección de ramas impiden que un cambio con fallas de calidad o vulnerabilidades críticas llegue a `main`, y el rollback automático en EKS impide que una versión que no levanta reemplace a la que está en servicio.
+
+El aprendizaje principal fue que la observabilidad no se agrega al final: hay que diseñarla junto con el despliegue. Que Prometheus descubra los pods por sí solo, o que el pipeline verifique que llegan métricas y logs antes de dar un despliegue por exitoso, convierte el monitoreo en una condición de calidad y no solo en una pantalla para mirar.
+
+### Reflexión individual – Ian Reyes Collao
+
+Mi trabajo se concentró en la observabilidad y la seguridad del pipeline: Actuator y Micrometer, Prometheus, Grafana, Loki con Alloy, el escaneo con Trivy, el dashboard con métricas CI/CD y la prueba de bloqueo del pipeline. Lo que más me costó fue lograr que el pipeline no solo levantara los servicios, sino que comprobara que realmente funcionaban: que Prometheus tuviera el target arriba y que Loki recibiera logs del contenedor. Al principio confiaba en que si el contenedor arrancaba todo estaba bien, y aprendí que eso no basta.
+
+También me quedó claro el valor de las reglas de calidad automáticas. Fijar las acciones a un SHA parecía un detalle hasta que SonarCloud lo marcó como riesgo, y la prueba intencional del PR #7 me mostró en la práctica cómo un check obligatorio detiene una integración. Como mejora pendiente, me gustaría demostrar el bloqueo de Trivy con una imagen vulnerable real y no solo dejarlo configurado.
+
+### Reflexión individual – Joaquín Ferrada Castillo
+
+Mi aporte en esta evaluación fue llevar el proyecto a un entorno real: el despliegue en AWS EKS, su automatización dentro del pipeline, el rollback automático y las pruebas de fallas, además de la documentación de esa parte. En la Evaluación 2 había trabajado con Docker Compose, y pasar a Kubernetes me obligó a pensar en cosas que antes no aparecían, como las probes de salud, la estrategia de actualización y los permisos mínimos que necesita cada componente.
+
+Trabajar con AWS Academy también fue un aprendizaje: no poder crear roles IAM, que las credenciales venzan cada pocas horas y que el clúster consuma presupuesto aunque no se use obligan a tomar decisiones prácticas, como usar `LabRole`, habilitar el despliegue con una variable y borrar el clúster al terminar. Lo que más valoro es la prueba de despliegue defectuoso: ver que una imagen rota no deja sin servicio a los usuarios, porque Kubernetes mantiene la versión anterior y el pipeline la restaura, me dio confianza en que el proceso protege producción y no solo la documenta.
