@@ -28,3 +28,16 @@ logging:
 
 server:
   port: ${PORT:8080}
+
+# Monitorizacion con Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}
