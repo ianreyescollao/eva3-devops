@@ -1,3 +1,4 @@
+
 name: CI - Calidad de Codigo
 
 on:
@@ -28,6 +29,9 @@ jobs:
     permissions:
       contents: read
 
+    outputs:
+      coverage: ${{ steps.cobertura.outputs.coverage }}
+
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -47,6 +51,39 @@ jobs:
 
       - name: Ejecutar JUnit y generar cobertura JaCoCo
         run: ./mvnw clean verify
+
+      # Extraer porcentaje real de cobertura de lineas
+      - name: Extraer cobertura JaCoCo
+        id: cobertura
+        run: |
+          python3 <<'PY'
+          import xml.etree.ElementTree as ET
+          import os
+
+          root = ET.parse("target/site/jacoco/jacoco.xml").getroot()
+          counter = root.find("./counter[@type='LINE']")
+
+          if counter is None:
+              raise RuntimeError("No se encontro cobertura de lineas")
+
+          covered = int(counter.attrib["covered"])
+          missed = int(counter.attrib["missed"])
+          total = covered + missed
+
+          if total == 0:
+              raise RuntimeError("No existen lineas para calcular cobertura")
+
+          coverage = covered / total * 100
+
+          print(f"Cobertura JaCoCo: {coverage:.2f}%")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"coverage={coverage:.2f}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"## Cobertura JaCoCo\n")
+              summary.write(f"Cobertura de lineas: {coverage:.2f}%\n")
+          PY
 
       - name: Publicar reporte JaCoCo
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -113,8 +150,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Analizar vulnerabilidades del sistema operativo
-      # y dependencias de la aplicacion
+      # Analizar vulnerabilidades
       - name: Escanear vulnerabilidades con Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -127,7 +163,6 @@ jobs:
           vuln-type: 'os,library'
           ignore-unfixed: false
 
-      # Mostrar reporte en los logs de GitHub Actions
       - name: Mostrar resultado de Trivy
         if: always()
         run: |
@@ -135,7 +170,6 @@ jobs:
             cat reporte-trivy.txt
           fi
 
-      # Conservar evidencia incluso cuando falle el escaneo
       - name: Publicar reporte de seguridad Trivy
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -144,7 +178,7 @@ jobs:
           path: reporte-trivy.txt
           if-no-files-found: warn
 
-      # Publicar solamente si todas las validaciones son exitosas
+      # Publicar solamente si las validaciones son exitosas
       - name: Publicar imagen Docker en GHCR
         if: success() && github.event_name == 'push'
         env:
@@ -157,11 +191,11 @@ jobs:
           done <<< "$IMAGE_TAGS"
 
   # ==========================================
-  # JOB 3 - DESPLIEGUE SIMULADO
+  # JOB 3 - DESPLIEGUE SIMULADO Y METRICAS CI/CD
   # ==========================================
   deploy:
     name: Despliegue simulado con Docker Compose
-    needs: docker
+    needs: [pruebas, docker]
 
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
 
@@ -194,7 +228,11 @@ jobs:
 
       # Descargar imagenes de monitorizacion
       - name: Descargar imagenes de monitorizacion
-        run: docker compose pull prometheus grafana loki alloy
+        run: docker compose pull prometheus grafana loki alloy pushgateway
+
+      # Registrar inicio del despliegue
+      - name: Registrar tiempo inicial
+        run: echo "DEPLOY_START=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Levantar servicios con Docker Compose
         run: docker compose up -d --no-build --pull never
@@ -216,6 +254,15 @@ jobs:
           echo "ERROR: La API no respondio correctamente"
           docker compose logs
           exit 1
+
+      # Calcular duracion hasta que la API este disponible
+      - name: Calcular tiempo de despliegue
+        run: |
+          DEPLOY_END=$(date +%s)
+          DEPLOY_DURATION=$((DEPLOY_END - DEPLOY_START))
+
+          echo "DEPLOY_DURATION=$DEPLOY_DURATION" >> "$GITHUB_ENV"
+          echo "Tiempo de despliegue: $DEPLOY_DURATION segundos"
 
       # Validar recoleccion automatica de metricas
       - name: Prueba de humo - verificar Prometheus
@@ -293,6 +340,106 @@ jobs:
           echo "ERROR: Loki no pudo recolectar logs"
           docker compose logs loki alloy msvc-ingrediente
           exit 1
+
+      # Validar disponibilidad de Pushgateway
+      - name: Prueba de humo - verificar Pushgateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9091/-/ready; then
+              echo "Pushgateway OK - servicio operativo"
+              exit 0
+            fi
+
+            echo "Esperando Pushgateway... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Pushgateway no disponible"
+          docker compose logs pushgateway
+          exit 1
+
+      # Generar metricas reales del pipeline
+      - name: Generar metricas CI/CD
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          cat > metricas-cicd.prom <<EOF
+          # HELP cicd_test_coverage_percent Cobertura de lineas JaCoCo
+          # TYPE cicd_test_coverage_percent gauge
+          cicd_test_coverage_percent $COVERAGE
+          # HELP cicd_deployment_duration_seconds Duracion del despliegue hasta disponibilidad de la API
+          # TYPE cicd_deployment_duration_seconds gauge
+          cicd_deployment_duration_seconds $DEPLOY_DURATION
+          # HELP cicd_deployment_success Despliegue y validaciones exitosas
+          # TYPE cicd_deployment_success gauge
+          cicd_deployment_success 1
+          # HELP cicd_pipeline_run_id Identificador de ejecucion
+          # TYPE cicd_pipeline_run_id gauge
+          cicd_pipeline_run_id $GITHUB_RUN_ID
+          EOF
+
+          cat metricas-cicd.prom
+
+      # Enviar metricas a Pushgateway
+      - name: Publicar metricas CI/CD en Pushgateway
+        run: |
+          curl -fsS --request PUT \
+            --header "Content-Type: text/plain" \
+            --data-binary @metricas-cicd.prom \
+            "http://localhost:9091/metrics/job/cicd/branch/$GITHUB_REF_NAME"
+
+          echo "Metricas CI/CD publicadas correctamente"
+
+      # Validar que Prometheus recibe las metricas reales
+      - name: Verificar metricas CI/CD en Prometheus
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode "query=cicd_test_coverage_percent{job=\"cicd\",branch=\"$GITHUB_REF_NAME\"}" \
+              | jq -e --arg expected "$COVERAGE" '.data.result | any((.value[1] | tonumber) == ($expected | tonumber))' \
+              && curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode "query=cicd_deployment_duration_seconds{job=\"cicd\",branch=\"$GITHUB_REF_NAME\"}" \
+              | jq -e --arg expected "$DEPLOY_DURATION" '.data.result | any((.value[1] | tonumber) == ($expected | tonumber))'; then
+
+              echo "Prometheus OK - metricas CI/CD recolectadas"
+              exit 0
+            fi
+
+            echo "Esperando metricas CI/CD... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Prometheus no recolecto metricas CI/CD"
+          exit 1
+
+      # Mostrar resultados en el resumen de GitHub Actions
+      - name: Publicar resumen de metricas CI/CD
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          {
+            echo "## Metricas CI/CD - CocinApp"
+            echo ""
+            echo "| Indicador | Resultado |"
+            echo "| --- | --- |"
+            echo "| Cobertura JaCoCo | $COVERAGE % |"
+            echo "| Tiempo de despliegue | $DEPLOY_DURATION segundos |"
+            echo "| Estado del despliegue | Exitoso |"
+            echo "| Rama | $GITHUB_REF_NAME |"
+            echo "| Commit | $GITHUB_SHA |"
+            echo "| Ejecucion | $GITHUB_RUN_ID |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Conservar metricas como evidencia del pipeline
+      - name: Publicar reporte de metricas CI/CD
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reporte-metricas-cicd
+          path: metricas-cicd.prom
+          if-no-files-found: warn
 
       # Mostrar estado final
       - name: Mostrar estado de contenedores

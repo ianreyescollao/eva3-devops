@@ -39,6 +39,22 @@ services:
       - backend
     depends_on:
       - msvc-ingrediente
+      - pushgateway
+
+  # Recepcion de metricas del pipeline CI/CD
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    container_name: pushgateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9091:9091"
+    command:
+      - "--persistence.file=/data/metrics"
+      - "--persistence.interval=15s"
+    volumes:
+      - pushgateway-data:/data
+    networks:
+      - backend
 
   # Visualizacion de metricas y logs con Grafana
   grafana:
@@ -103,3 +119,4 @@ volumes:
   grafana-data:
   loki-data:
   alloy-data:
+  pushgateway-data:
