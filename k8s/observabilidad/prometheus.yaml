@@ -1,0 +1,172 @@
+# Prometheus: metricas del microservicio, metricas CI/CD y reglas de alerta
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+---
+# Permiso minimo: descubrir pods solo dentro del namespace cocinapp
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-descubrimiento
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-descubrimiento
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: prometheus-descubrimiento
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: cocinapp
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        entorno: eks
+
+    rule_files:
+      - /etc/prometheus/alertas.yml
+
+    scrape_configs:
+      # Descubre automaticamente cada pod del microservicio
+      - job_name: 'msvc-ingrediente'
+        metrics_path: '/actuator/prometheus'
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: ['cocinapp']
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            regex: msvc-ingrediente
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_container_port_number]
+            regex: '8080'
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+
+      # Metricas del pipeline CI/CD enviadas por el despliegue
+      - job_name: 'pushgateway'
+        honor_labels: true
+        static_configs:
+          - targets: ['pushgateway:9091']
+
+  alertas.yml: |
+    groups:
+      - name: msvc-ingrediente
+        rules:
+          - alert: MicroservicioCaido
+            expr: up{job="msvc-ingrediente"} == 0 or absent(up{job="msvc-ingrediente"})
+            for: 1m
+            labels:
+              severidad: critica
+            annotations:
+              resumen: "msvc-ingrediente no responde o no tiene pods activos"
+
+          - alert: ErroresHttp5xx
+            expr: sum(rate(http_server_requests_seconds_count{job="msvc-ingrediente",status=~"5.."}[5m])) > 0.1
+            for: 2m
+            labels:
+              severidad: alta
+            annotations:
+              resumen: "Tasa de respuestas HTTP 5xx sobre 0,1 por segundo"
+
+          - alert: EventosErrorEnLogs
+            expr: sum(increase(logback_events_total{job="msvc-ingrediente",level="error"}[5m])) > 5
+            for: 1m
+            labels:
+              severidad: media
+            annotations:
+              resumen: "Mas de 5 eventos ERROR en los ultimos 5 minutos"
+
+      - name: cicd
+        rules:
+          - alert: DespliegueFallido
+            expr: cicd_deployment_success{job="cicd"} == 0
+            labels:
+              severidad: alta
+            annotations:
+              resumen: "El ultimo despliegue en EKS fallo y se ejecuto rollback"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  labels:
+    app: prometheus
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+      annotations:
+        # Fuerza reinicio cuando cambia la configuracion
+        checksum/config: "__CONFIG_HASH__"
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.5.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=7d
+          ports:
+            - name: http
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: datos
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: datos
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: http

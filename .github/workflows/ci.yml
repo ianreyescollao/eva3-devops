@@ -450,3 +450,87 @@ jobs:
       - name: Bajar entorno de prueba
         if: always()
         run: docker compose down -v
+
+  # ==========================================
+  # JOB 4 - DESPLIEGUE EN AWS EKS (PRODUCCION)
+  # ==========================================
+  # Solo corre en main, despues de que JUnit, SonarCloud, Trivy y el
+  # despliegue simulado con observabilidad fueron exitosos. Se activa con la
+  # variable de repositorio EKS_HABILITADO=true (el Learner Lab no siempre
+  # esta encendido).
+  deploy-eks:
+    name: Despliegue en AWS EKS
+    needs: [pruebas, docker, deploy]
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.EKS_HABILITADO == 'true'
+
+    runs-on: ubuntu-latest
+
+    environment:
+      name: produccion-eks
+
+    # Evita dos despliegues simultaneos sobre el mismo cluster
+    concurrency:
+      group: eks-produccion
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      EKS_CLUSTER: ${{ vars.EKS_CLUSTER || 'cocinapp-eks' }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      # Las credenciales del Learner Lab vencen; falla rapido si expiraron
+      - name: Verificar credenciales AWS
+        run: |
+          if ! aws sts get-caller-identity --query Arn --output text; then
+            echo "ERROR: credenciales AWS invalidas o vencidas. Actualizar los secrets AWS_* desde AWS Details del Learner Lab."
+            exit 1
+          fi
+
+      - name: Configurar acceso a EKS
+        run: |
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+          kubectl get nodes -o wide
+
+      - name: Desplegar en EKS con rollback automatico
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          COMMIT_SHA: ${{ github.sha }}
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: ./scripts/desplegar-eks.sh
+
+      # Evidencia del estado del cluster en cada ejecucion
+      - name: Guardar estado del cluster
+        if: always()
+        run: |
+          {
+            echo "# Estado EKS - commit $GITHUB_SHA - run $GITHUB_RUN_ID"
+            kubectl -n cocinapp get deployments,pods,svc -o wide
+            echo
+            kubectl -n cocinapp rollout history deployment/msvc-ingrediente
+            echo
+            kubectl -n cocinapp get events --sort-by=.lastTimestamp | tail -n 40
+          } > estado-eks.txt 2>&1 || true
+          cat estado-eks.txt
+
+      - name: Publicar estado del cluster
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: estado-eks
+          path: estado-eks.txt
+          if-no-files-found: warn

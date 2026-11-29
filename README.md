@@ -8,7 +8,7 @@
 - Ian Reyes Collao
 - Joaquín Ferrada Castillo
 
-> Documentación del trabajo implementado en la Evaluación 3: monitorización, seguridad, métricas CI/CD y despliegue simulado.
+> Documentación del trabajo implementado en la Evaluación 3: monitorización, seguridad, métricas CI/CD, despliegue simulado y despliegue en AWS EKS.
 
 ## Índice
 
@@ -60,7 +60,9 @@ El pipeline automatiza pruebas, cobertura, análisis estático, construcción y 
 | Calidad y análisis estático | SonarQube Cloud (SonarCloud) |
 | Escaneo de imágenes | Trivy |
 | Contenedores | Docker |
-| Orquestación actual | Docker Compose |
+| Orquestación local / CI | Docker Compose |
+| Orquestación en nube | Kubernetes en AWS EKS (eksctl, AWS Academy Learner Lab) |
+| Auditoría del clúster | AWS CloudWatch Logs (api y audit) |
 | Métricas de aplicación | Spring Boot Actuator y Micrometer |
 | Recolección de métricas | Prometheus 3.5.0 |
 | Visualización | Grafana 12.1.0 |
@@ -153,6 +155,20 @@ Se conserva la estrategia de Dockerfile multi-stage de la evaluación anterior: 
 
 El microservicio utiliza `h2-data:/app/data`, política `unless-stopped`, límites de 1 CPU y 768 MB, reservas de 0,5 CPU y 384 MB y `-XX:MaxRAMPercentage=75.0`. Los servicios de observabilidad exponen sus puertos en localhost. Los volúmenes permiten conservar datos de monitorización entre reinicios normales.
 
+### 5.1 AWS EKS
+
+El microservicio y el stack de observabilidad (Prometheus, Pushgateway, Loki, Alloy y Grafana) se despliegan en el namespace `cocinapp` de un clúster AWS EKS creado en AWS Academy Learner Lab.
+
+| Elemento | Archivo |
+|---|---|
+| Definición del clúster (eksctl, rol `LabRole`) | `k8s/cluster/cluster.yaml` |
+| Microservicio: Deployment con probes de Actuator, rolling update y LoadBalancer | `k8s/app/msvc-ingrediente.yaml` |
+| Observabilidad en Kubernetes | `k8s/observabilidad/` |
+| Despliegue con validaciones y rollback | `scripts/desplegar-eks.sh` |
+| Pruebas de fallas controladas | `.github/workflows/pruebas-fallas-eks.yml` |
+
+Prometheus descubre los pods automáticamente (`kubernetes_sd_configs`) y Alloy lee sus logs desde la API de Kubernetes. Loki y Grafana reutilizan la configuración de `monitoring/`. La guía completa (creación del clúster, secrets, costos, alertas y evidencias) está en [`docs/despliegue-eks.md`](docs/despliegue-eks.md).
+
 ## 6. Pipeline CI/CD
 
 Archivo: `.github/workflows/ci.yml`.
@@ -167,6 +183,11 @@ flowchart TD
     F --> G[Despliegue simulado en develop o main]
     G --> H[Pruebas de humo y observabilidad]
     H --> I[Métricas CI/CD y artefactos]
+    I -->|push a main| J[Despliegue en AWS EKS]
+    J --> K[Rollout, pruebas de humo, Prometheus y Loki]
+    K --> L[Métricas CI/CD en Pushgateway del clúster]
+    K -->|Fallo| R[Rollback automático]
+    R --> X
     B -->|Fallo| X[Pipeline detenido]
     C -->|Fallo| X
     E -->|Fallo| X
@@ -177,7 +198,7 @@ flowchart TD
 | Push a feature/** o hotfix/** | JUnit, JaCoCo, build, Trivy y publicación de imagen si aprueba |
 | PR hacia develop o main | Pruebas, cobertura, SonarCloud con Quality Gate, build y Trivy; sin publicación ni despliegue |
 | Push a develop | Pruebas, cobertura, build, Trivy, publicación y despliegue simulado |
-| Push a main | Igual que develop, con análisis SonarCloud y espera del Quality Gate |
+| Push a main | Igual que develop, con análisis SonarCloud y espera del Quality Gate; luego despliegue en AWS EKS si `EKS_HABILITADO=true` |
 
 ### Job 1: `pruebas`
 
@@ -202,7 +223,18 @@ Depende de `docker` y solo se ejecuta en push a develop o main. Descarga la imag
 - Recepción efectiva de logs del microservicio en Loki.
 - Recepción de métricas CI/CD en Prometheus.
 
-Genera el resumen de métricas y el artefacto `reporte-metricas-cicd`. Finalmente elimina el entorno temporal con `docker compose down -v`, incluso si falla una validación. Los entornos GitHub son `desarrollo` y `produccion`; estos nombres no implican un despliegue real en nube.
+Genera el resumen de métricas y el artefacto `reporte-metricas-cicd`. Finalmente elimina el entorno temporal con `docker compose down -v`, incluso si falla una validación. Los entornos GitHub son `desarrollo` y `produccion`; este job valida el despliegue en el runner antes de pasar a la nube.
+
+### Job 4: `deploy-eks`
+
+Depende de `pruebas`, `docker` y `deploy`, y solo se ejecuta en push a main con la variable `EKS_HABILITADO=true`. Usa el entorno GitHub `produccion-eks` y un grupo de concurrencia que impide dos despliegues simultáneos.
+
+1. Verifica las credenciales del Learner Lab (`aws sts get-caller-identity`).
+2. Configura `kubectl` con `aws eks update-kubeconfig`.
+3. Ejecuta `scripts/desplegar-eks.sh` con la imagen `sha-<commit>` que ya pasó Trivy.
+4. Publica el artefacto `estado-eks` con deployments, pods, servicios, historial de rollout y eventos.
+
+Si el microservicio no queda listo o falla la prueba de humo, el script ejecuta `kubectl rollout undo` y el job termina en error. Detalle en [`docs/despliegue-eks.md`](docs/despliegue-eks.md).
 
 ## 7. Observabilidad y logs
 
@@ -254,8 +286,11 @@ Dashboard: **CocinApp - Monitorizacion y CI/CD**. Contiene 12 paneles: disponibi
 | `cicd_deployment_duration_seconds` | Tiempo desde el inicio del despliegue hasta disponibilidad de la API |
 | `cicd_deployment_success` | Valor 1 para despliegue y validaciones exitosas |
 | `cicd_pipeline_run_id` | Identificador de ejecución GitHub Actions |
+| `cicd_deployment_timestamp_seconds` | Momento del último despliegue en EKS |
 
-El runner genera `metricas-cicd.prom`, lo envía automáticamente a su Pushgateway y verifica los valores mediante Prometheus. El artefacto permite trasladar los resultados al entorno local. Actualmente este último traslado es manual porque el runner es temporal y no comparte el Pushgateway local.
+El runner genera `metricas-cicd.prom`, lo envía automáticamente a su Pushgateway y verifica los valores mediante Prometheus. El artefacto permite trasladar los resultados al entorno local.
+
+En EKS el traslado es automático: `deploy-eks` publica las métricas en el Pushgateway del clúster con las etiquetas `branch` y `entorno=eks`, y el dashboard de Grafana en EKS muestra la cobertura, el tiempo y el estado de cada despliegue de producción. Además se registra `cicd_deployment_timestamp_seconds`, y un despliegue fallido queda como `cicd_deployment_success 0`.
 
 ### Visualización local de métricas reales
 
@@ -318,6 +353,17 @@ Evidencia: [Pull Request #7](https://github.com/ianreyescollao/eva3-devops/pull/
 
 La prueba demuestra el bloqueo ante una falla de calidad. Trivy también está configurado para detener la publicación ante vulnerabilidades HIGH o CRITICAL; este caso no equivale a una demostración independiente de un fallo de Trivy.
 
+### Rollback automático en EKS
+
+`scripts/desplegar-eks.sh` protege el entorno productivo: si la nueva versión no pasa la `readinessProbe` dentro del tiempo límite o falla la prueba de humo, se restaura la revisión anterior y el pipeline se detiene. Gracias a `maxUnavailable: 0`, la versión anterior no deja de atender durante el intento.
+
+El workflow manual **Pruebas de fallas EKS** demuestra dos escenarios:
+
+| Escenario | Resultado esperado |
+|---|---|
+| `despliegue-defectuoso` | Imagen inexistente → rollout fallido → rollback → servicio UP con la imagen anterior |
+| `caida-servicio` | Microservicio en 0 réplicas → alerta `MicroservicioCaido` activa en Prometheus → restauración |
+
 ## 12. Trazabilidad y estrategia de ramas
 
 ```text
@@ -346,11 +392,11 @@ La trazabilidad relaciona rama, PR, commit SHA, ejecución Actions, reportes JaC
 | Indicador | Ponderación | Evidencia del trabajo realizado |
 |---|---:|---|
 | IE1 – Monitorización, logs, métricas, errores y disponibilidad | 20 % | Implementado para msvc-ingrediente con Actuator, Prometheus, Grafana, Loki y Alloy |
-| IE2 – Orquestación en nube con monitorización y trazabilidad | 20 % | Despliegue simulado con Docker Compose y validaciones automatizadas de observabilidad; esta evidencia no acredita un despliegue en nube |
-| IE3 – Dashboard de métricas clave integrado al CI/CD | 10 % | Dashboard operativo; envío automático dentro del runner, traslado local manual |
+| IE2 – Orquestación en nube con monitorización y trazabilidad | 20 % | Despliegue automatizado en AWS EKS desde el pipeline, con Prometheus, Loki, Alloy, Grafana y Pushgateway configurados en el clúster; trazabilidad por SHA y `change-cause`; precedido por el despliegue simulado con Docker Compose |
+| IE3 – Dashboard de métricas clave integrado al CI/CD | 10 % | Dashboard operativo en local y en EKS; en EKS las métricas CI/CD se publican automáticamente en cada despliegue |
 | IE4 – Documentación e integración de herramientas | 10 % | Documentación de la integración de herramientas en el pipeline CI/CD |
 | IE5 – Políticas de cumplimiento automatizadas | 20 % | SonarCloud, Trivy, protección de ramas y controles de seguridad |
-| IE6 – Interrupción automática ante falla crítica de seguridad o calidad | 20 % | Bloqueo por calidad demostrado en PR #7; control Trivy configurado |
+| IE6 – Interrupción automática ante falla crítica de seguridad o calidad | 20 % | Bloqueo por calidad demostrado en PR #7; control Trivy configurado; rollback automático en EKS demostrado con el workflow de pruebas de fallas |
 
 La tabla relaciona las evidencias disponibles con los indicadores de la rúbrica; no asigna una calificación.
 
@@ -366,4 +412,11 @@ La tabla relaciona las evidencias disponibles con los indicadores de la rúbrica
 | Bloqueo y recuperación | PR #7, commits y checks |
 | Métricas reales del pipeline | Resumen Actions y `reporte-metricas-cicd` |
 | Imagen publicada | GHCR, etiqueta SHA |
+| Despliegue en EKS | Job `deploy-eks`, resumen de Actions y artefacto `estado-eks` |
+| Recursos del clúster | `kubectl -n cocinapp get pods,svc` |
+| Dashboard en la nube | Grafana por LoadBalancer de EKS |
+| Alertas | Prometheus → Alerts |
+| Rollback y detección de caídas | Workflow **Pruebas de fallas EKS** |
+| Auditoría del plano de control | CloudWatch Logs `/aws/eks/cocinapp-eks/cluster` |
+| Capturas | `Evidencia/eks/` |
 

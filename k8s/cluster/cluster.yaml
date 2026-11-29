@@ -1,0 +1,44 @@
+# Cluster EKS para AWS Academy Learner Lab
+#
+# Learner Lab no permite crear roles IAM, por eso el cluster y los nodos
+# usan el rol existente "LabRole". Reemplazar <ACCOUNT_ID> por el ID de la
+# cuenta del laboratorio (aws sts get-caller-identity --query Account).
+#
+# Crear:    eksctl create cluster -f k8s/cluster/cluster.yaml
+# Eliminar: eksctl delete cluster -f k8s/cluster/cluster.yaml --disable-nodegroup-eviction
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: cocinapp-eks
+  region: us-east-1
+  tags:
+    proyecto: cocinapp
+    asignatura: DOY0101
+
+# us-east-1e no admite EKS, se fijan zonas compatibles
+availabilityZones:
+  - us-east-1a
+  - us-east-1b
+
+iam:
+  serviceRoleARN: arn:aws:iam::<ACCOUNT_ID>:role/LabRole
+  withOIDC: false
+
+managedNodeGroups:
+  - name: ng-cocinapp
+    instanceType: t3.medium
+    desiredCapacity: 2
+    minSize: 1
+    maxSize: 2
+    volumeSize: 20
+    labels:
+      proyecto: cocinapp
+    iam:
+      instanceRoleARN: arn:aws:iam::<ACCOUNT_ID>:role/LabRole
+
+cloudWatch:
+  clusterLogging:
+    # Auditoria del plano de control en CloudWatch Logs
+    enableTypes: ["api", "audit"]
+    logRetentionInDays: 7
