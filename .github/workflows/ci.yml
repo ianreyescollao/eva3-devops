@@ -1,4 +1,3 @@
-
 name: CI - Calidad de Codigo
 
 on:
@@ -148,9 +147,14 @@ jobs:
           docker pull "$IMAGE_NAME:sha-${{ github.sha }}"
           docker tag "$IMAGE_NAME:sha-${{ github.sha }}" msvc-ingrediente:latest
 
+      # Descargar imagen de monitorizacion
+      - name: Descargar imagen de Prometheus
+        run: docker compose pull prometheus
+
       - name: Levantar servicios con Docker Compose
         run: docker compose up -d --no-build --pull never
 
+      # Validar disponibilidad de la API
       - name: Prueba de humo - verificar API
         run: |
           for i in $(seq 1 30); do
@@ -166,6 +170,25 @@ jobs:
 
           echo "ERROR: La API no respondio correctamente"
           docker compose logs
+          exit 1
+
+      # Validar recoleccion automatica de metricas
+      - name: Prueba de humo - verificar Prometheus
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode 'query=up{job="msvc-ingrediente"}' \
+              | jq -e '.data.result | any(.value[1] == "1")'; then
+              echo "Prometheus OK - microservicio monitorizado"
+              exit 0
+            fi
+
+            echo "Esperando metricas de Prometheus... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Prometheus no pudo recolectar metricas"
+          docker compose logs prometheus
           exit 1
 
       - name: Mostrar estado de contenedores
