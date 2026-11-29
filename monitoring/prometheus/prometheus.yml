@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Metricas del microservicio Spring Boot
+  - job_name: 'msvc-ingrediente'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['msvc-ingrediente:8080']
+
+  # Metricas del pipeline CI/CD
+  - job_name: 'pushgateway'
+    honor_labels: true
+    static_configs:
+      - targets: ['pushgateway:9091']

@@ -15,7 +15,7 @@ on:
       - develop
 
 env:
-  IMAGE_NAME: ghcr.io/ianreyescollao/eva2-devops
+  IMAGE_NAME: ghcr.io/ianreyescollao/eva3-devops
 
 jobs:
 
@@ -28,6 +28,9 @@ jobs:
 
     permissions:
       contents: read
+
+    outputs:
+      coverage: ${{ steps.cobertura.outputs.coverage }}
 
     steps:
       - name: Descargar repositorio
@@ -49,6 +52,39 @@ jobs:
       - name: Ejecutar JUnit y generar cobertura JaCoCo
         run: ./mvnw clean verify
 
+      # Extraer porcentaje real de cobertura de lineas
+      - name: Extraer cobertura JaCoCo
+        id: cobertura
+        run: |
+          python3 <<'PY'
+          import xml.etree.ElementTree as ET
+          import os
+
+          root = ET.parse("target/site/jacoco/jacoco.xml").getroot()
+          counter = root.find("./counter[@type='LINE']")
+
+          if counter is None:
+              raise RuntimeError("No se encontro cobertura de lineas")
+
+          covered = int(counter.attrib["covered"])
+          missed = int(counter.attrib["missed"])
+          total = covered + missed
+
+          if total == 0:
+              raise RuntimeError("No existen lineas para calcular cobertura")
+
+          coverage = covered / total * 100
+
+          print(f"Cobertura JaCoCo: {coverage:.2f}%")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"coverage={coverage:.2f}\n")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"## Cobertura JaCoCo\n")
+              summary.write(f"Cobertura de lineas: {coverage:.2f}%\n")
+          PY
+
       - name: Publicar reporte JaCoCo
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -64,10 +100,10 @@ jobs:
         run: ./mvnw org.sonarsource.scanner.maven:sonar-maven-plugin:5.2.0.4988:sonar -Dsonar.qualitygate.wait=true
 
   # ==========================================
-  # JOB 2 - BUILD Y PUBLICACION DOCKER
+  # JOB 2 - BUILD, SEGURIDAD TRIVY Y DOCKER
   # ==========================================
   docker:
-    name: Build y push de imagen Docker
+    name: Build, seguridad Trivy y push de imagen Docker
     needs: pruebas
     runs-on: ubuntu-latest
 
@@ -102,22 +138,64 @@ jobs:
             type=ref,event=branch
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Construir y publicar imagen Docker
+      # Construir imagen local sin publicarla
+      - name: Construir imagen Docker
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          push: ${{ github.event_name == 'push' }}
+          push: false
+          load: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Analizar vulnerabilidades
+      - name: Escanear vulnerabilidades con Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          format: table
+          output: reporte-trivy.txt
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+          vuln-type: 'os,library'
+          ignore-unfixed: false
+
+      - name: Mostrar resultado de Trivy
+        if: always()
+        run: |
+          if [ -f reporte-trivy.txt ]; then
+            cat reporte-trivy.txt
+          fi
+
+      - name: Publicar reporte de seguridad Trivy
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reporte-trivy
+          path: reporte-trivy.txt
+          if-no-files-found: warn
+
+      # Publicar solamente si las validaciones son exitosas
+      - name: Publicar imagen Docker en GHCR
+        if: success() && github.event_name == 'push'
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              docker push "$tag"
+            fi
+          done <<< "$IMAGE_TAGS"
+
   # ==========================================
-  # JOB 3 - DESPLIEGUE SIMULADO
+  # JOB 3 - DESPLIEGUE SIMULADO Y METRICAS CI/CD
   # ==========================================
   deploy:
     name: Despliegue simulado con Docker Compose
-    needs: docker
+    needs: [pruebas, docker]
 
     if: github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
 
@@ -148,9 +226,18 @@ jobs:
           docker pull "$IMAGE_NAME:sha-${{ github.sha }}"
           docker tag "$IMAGE_NAME:sha-${{ github.sha }}" msvc-ingrediente:latest
 
+      # Descargar imagenes de monitorizacion
+      - name: Descargar imagenes de monitorizacion
+        run: docker compose pull prometheus grafana loki alloy pushgateway
+
+      # Registrar inicio del despliegue
+      - name: Registrar tiempo inicial
+        run: echo "DEPLOY_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Levantar servicios con Docker Compose
         run: docker compose up -d --no-build --pull never
 
+      # Validar disponibilidad de la API
       - name: Prueba de humo - verificar API
         run: |
           for i in $(seq 1 30); do
@@ -168,10 +255,282 @@ jobs:
           docker compose logs
           exit 1
 
+      # Calcular duracion hasta que la API este disponible
+      - name: Calcular tiempo de despliegue
+        run: |
+          DEPLOY_END=$(date +%s)
+          DEPLOY_DURATION=$((DEPLOY_END - DEPLOY_START))
+
+          echo "DEPLOY_DURATION=$DEPLOY_DURATION" >> "$GITHUB_ENV"
+          echo "Tiempo de despliegue: $DEPLOY_DURATION segundos"
+
+      # Validar recoleccion automatica de metricas
+      - name: Prueba de humo - verificar Prometheus
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode 'query=up{job="msvc-ingrediente"}' \
+              | jq -e '.data.result | any(.value[1] == "1")'; then
+              echo "Prometheus OK - microservicio monitorizado"
+              exit 0
+            fi
+
+            echo "Esperando metricas de Prometheus... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Prometheus no pudo recolectar metricas"
+          docker compose logs prometheus
+          exit 1
+
+      # Validar disponibilidad de Grafana
+      - name: Prueba de humo - verificar Grafana
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/health \
+              | jq -e '.database == "ok"'; then
+              echo "Grafana OK - servicio operativo"
+              exit 0
+            fi
+
+            echo "Esperando que Grafana inicie... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Grafana no respondio correctamente"
+          docker compose logs grafana
+          exit 1
+
+      # Validar disponibilidad de Loki y Alloy
+      - name: Prueba de humo - verificar Loki y Alloy
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/ready && \
+               curl -fsS http://localhost:12345/-/ready; then
+              echo "Loki y Alloy operativos"
+              exit 0
+            fi
+
+            echo "Esperando servicios de logs... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Loki o Alloy no disponibles"
+          docker compose logs loki alloy
+          exit 1
+
+      # Validar recoleccion real de logs
+      - name: Verificar recoleccion de logs en Loki
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/api/ingredientes
+
+            if curl -fsSG http://localhost:3100/loki/api/v1/query_range \
+              --data-urlencode 'query={job="msvc-ingrediente"}' \
+              --data-urlencode 'limit=10' \
+              | jq -e '.data.result | any(.values | length > 0)'; then
+              echo "Loki OK - logs recolectados correctamente"
+              exit 0
+            fi
+
+            echo "Esperando logs del microservicio... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Loki no pudo recolectar logs"
+          docker compose logs loki alloy msvc-ingrediente
+          exit 1
+
+      # Validar disponibilidad de Pushgateway
+      - name: Prueba de humo - verificar Pushgateway
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9091/-/ready; then
+              echo "Pushgateway OK - servicio operativo"
+              exit 0
+            fi
+
+            echo "Esperando Pushgateway... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Pushgateway no disponible"
+          docker compose logs pushgateway
+          exit 1
+
+      # Generar metricas reales del pipeline
+      - name: Generar metricas CI/CD
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          cat > metricas-cicd.prom <<EOF
+          # HELP cicd_test_coverage_percent Cobertura de lineas JaCoCo
+          # TYPE cicd_test_coverage_percent gauge
+          cicd_test_coverage_percent $COVERAGE
+          # HELP cicd_deployment_duration_seconds Duracion del despliegue hasta disponibilidad de la API
+          # TYPE cicd_deployment_duration_seconds gauge
+          cicd_deployment_duration_seconds $DEPLOY_DURATION
+          # HELP cicd_deployment_success Despliegue y validaciones exitosas
+          # TYPE cicd_deployment_success gauge
+          cicd_deployment_success 1
+          # HELP cicd_pipeline_run_id Identificador de ejecucion
+          # TYPE cicd_pipeline_run_id gauge
+          cicd_pipeline_run_id $GITHUB_RUN_ID
+          EOF
+
+          cat metricas-cicd.prom
+
+      # Enviar metricas a Pushgateway
+      - name: Publicar metricas CI/CD en Pushgateway
+        run: |
+          curl -fsS --request PUT \
+            --header "Content-Type: text/plain" \
+            --data-binary @metricas-cicd.prom \
+            "http://localhost:9091/metrics/job/cicd/branch/$GITHUB_REF_NAME"
+
+          echo "Metricas CI/CD publicadas correctamente"
+
+      # Validar que Prometheus recibe las metricas reales
+      - name: Verificar metricas CI/CD en Prometheus
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode "query=cicd_test_coverage_percent{job=\"cicd\",branch=\"$GITHUB_REF_NAME\"}" \
+              | jq -e --arg expected "$COVERAGE" '.data.result | any((.value[1] | tonumber) == ($expected | tonumber))' \
+              && curl -fsSG http://localhost:9090/api/v1/query \
+              --data-urlencode "query=cicd_deployment_duration_seconds{job=\"cicd\",branch=\"$GITHUB_REF_NAME\"}" \
+              | jq -e --arg expected "$DEPLOY_DURATION" '.data.result | any((.value[1] | tonumber) == ($expected | tonumber))'; then
+
+              echo "Prometheus OK - metricas CI/CD recolectadas"
+              exit 0
+            fi
+
+            echo "Esperando metricas CI/CD... ($i/30)"
+            sleep 5
+          done
+
+          echo "ERROR: Prometheus no recolecto metricas CI/CD"
+          exit 1
+
+      # Mostrar resultados en el resumen de GitHub Actions
+      - name: Publicar resumen de metricas CI/CD
+        env:
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+        run: |
+          {
+            echo "## Metricas CI/CD - CocinApp"
+            echo ""
+            echo "| Indicador | Resultado |"
+            echo "| --- | --- |"
+            echo "| Cobertura JaCoCo | $COVERAGE % |"
+            echo "| Tiempo de despliegue | $DEPLOY_DURATION segundos |"
+            echo "| Estado del despliegue | Exitoso |"
+            echo "| Rama | $GITHUB_REF_NAME |"
+            echo "| Commit | $GITHUB_SHA |"
+            echo "| Ejecucion | $GITHUB_RUN_ID |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Conservar metricas como evidencia del pipeline
+      - name: Publicar reporte de metricas CI/CD
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reporte-metricas-cicd
+          path: metricas-cicd.prom
+          if-no-files-found: warn
+
+      # Mostrar estado final
       - name: Mostrar estado de contenedores
         if: always()
         run: docker compose ps
 
+      # Limpiar entorno temporal de CI/CD
       - name: Bajar entorno de prueba
         if: always()
         run: docker compose down -v
+
+  # ==========================================
+  # JOB 4 - DESPLIEGUE EN AWS EKS (PRODUCCION)
+  # ==========================================
+  # Solo corre en main, despues de que JUnit, SonarCloud, Trivy y el
+  # despliegue simulado con observabilidad fueron exitosos. Se activa con la
+  # variable de repositorio EKS_HABILITADO=true (el Learner Lab no siempre
+  # esta encendido).
+  deploy-eks:
+    name: Despliegue en AWS EKS
+    needs: [pruebas, docker, deploy]
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.EKS_HABILITADO == 'true'
+
+    runs-on: ubuntu-latest
+
+    environment:
+      name: produccion-eks
+
+    # Evita dos despliegues simultaneos sobre el mismo cluster
+    concurrency:
+      group: eks-produccion
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      EKS_CLUSTER: ${{ vars.EKS_CLUSTER || 'cocinapp-eks' }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      # Las credenciales del Learner Lab vencen; falla rapido si expiraron
+      - name: Verificar credenciales AWS
+        run: |
+          if ! aws sts get-caller-identity --query Arn --output text; then
+            echo "ERROR: credenciales AWS invalidas o vencidas. Actualizar los secrets AWS_* desde AWS Details del Learner Lab."
+            exit 1
+          fi
+
+      - name: Configurar acceso a EKS
+        run: |
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+          kubectl get nodes -o wide
+
+      - name: Desplegar en EKS con rollback automatico
+        env:
+          IMAGE: ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          COMMIT_SHA: ${{ github.sha }}
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: ./scripts/desplegar-eks.sh
+
+      # Evidencia del estado del cluster en cada ejecucion
+      - name: Guardar estado del cluster
+        if: always()
+        run: |
+          {
+            echo "# Estado EKS - commit $GITHUB_SHA - run $GITHUB_RUN_ID"
+            kubectl -n cocinapp get deployments,pods,svc -o wide
+            echo
+            kubectl -n cocinapp rollout history deployment/msvc-ingrediente
+            echo
+            kubectl -n cocinapp get events --sort-by=.lastTimestamp | tail -n 40
+          } > estado-eks.txt 2>&1 || true
+          cat estado-eks.txt
+
+      - name: Publicar estado del cluster
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: estado-eks
+          path: estado-eks.txt
+          if-no-files-found: warn

@@ -1,335 +1,456 @@
-# eva2-devops — Pipeline CI/CD para `msvc-ingrediente`
+# eva3-devops — Observabilidad y pipeline CI/CD para msvc-ingrediente
 
-[![CI - Calidad de Codigo](https://github.com/ianreyescollao/eva2-devops/actions/workflows/ci.yml/badge.svg)](https://github.com/ianreyescollao/eva2-devops/actions/workflows/ci.yml)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=ianreyescollao_eva2-devops&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=ianreyescollao_eva2-devops)
-
-**Asignatura:** DOY0101 – Ingeniería DevOps · **Evaluación Parcial N°2:** *Añadiéndole complejidad a nuestro pipeline*
+**Asignatura:** DOY0101 – Ingeniería DevOps  
+**Evaluación Parcial N.º 3:** Observabilidad y entornos reales en DevOps  
+**Repositorio:** [eva3-devops](https://github.com/ianreyescollao/eva3-devops)
 
 **Integrantes:**
 - Ian Reyes Collao
 - Joaquín Ferrada Castillo
 
----
+> Documentación del trabajo implementado en la Evaluación 3: monitorización, seguridad, métricas CI/CD, despliegue simulado y despliegue en AWS EKS.
 
 ## Índice
+
 1. [Descripción del proyecto](#1-descripción-del-proyecto)
 2. [Tecnologías utilizadas](#2-tecnologías-utilizadas)
 3. [Cómo ejecutar el proyecto](#3-cómo-ejecutar-el-proyecto)
-4. [Contenerización (Dockerfile)](#4-contenerización-dockerfile)
-5. [Orquestación (Docker Compose)](#5-orquestación-docker-compose)
+4. [Contenerización](#4-contenerización)
+5. [Orquestación](#5-orquestación)
 6. [Pipeline CI/CD](#6-pipeline-cicd)
-7. [Calidad del software](#7-calidad-del-software)
-8. [Seguridad](#8-seguridad)
-9. [Trazabilidad](#9-trazabilidad)
-10. [Estrategia de ramas y Pull Requests](#10-estrategia-de-ramas-y-pull-requests)
-11. [Relación con los indicadores de evaluación](#11-relación-con-los-indicadores-de-evaluación)
-12. [Verificación](#12-verificación)
-13. [Limitaciones y mejoras futuras](#13-limitaciones-y-mejoras-futuras)
-14. [Declaración de uso de Inteligencia Artificial](#14-declaración-de-uso-de-inteligencia-artificial)
-15. [Conclusiones y reflexiones individuales](#15-conclusiones-y-reflexiones-individuales)
-
----
+7. [Observabilidad y logs](#7-observabilidad-y-logs)
+8. [Dashboard CI/CD](#8-dashboard-cicd)
+9. [Calidad del software](#9-calidad-del-software)
+10. [Seguridad y cumplimiento](#10-seguridad-y-cumplimiento)
+11. [Bloqueo automático del pipeline](#11-bloqueo-automático-del-pipeline)
+12. [Trazabilidad y estrategia de ramas](#12-trazabilidad-y-estrategia-de-ramas)
+13. [Indicadores de evaluación](#13-indicadores-de-evaluación)
+14. [Verificación y evidencias](#14-verificación-y-evidencias)
+15. [Declaración de uso de inteligencia artificial](#15-declaración-de-uso-de-inteligencia-artificial)
+16. [Conclusiones y reflexiones individuales](#16-conclusiones-y-reflexiones-individuales)
 
 ## 1. Descripción del proyecto
 
-`msvc-ingrediente` es un microservicio REST del proyecto **CocinApp** que gestiona ingredientes y sus lotes de stock. Sobre este microservicio se construyó un pipeline CI/CD en **GitHub Actions** que automatiza todo su ciclo de vida: pruebas, análisis de calidad y seguridad, construcción de la imagen Docker, publicación en un registro de contenedores y despliegue automático en un entorno simulado con Docker Compose.
+`msvc-ingrediente` es un microservicio REST del proyecto CocinApp que gestiona ingredientes y lotes de stock. Esta evaluación amplía el pipeline desarrollado en la Evaluación 2, incorporando observabilidad, métricas de desempeño y calidad, centralización de logs y controles automatizados de seguridad.
+
+El pipeline automatiza pruebas, cobertura, análisis estático, construcción y escaneo de imágenes Docker, publicación en GHCR y despliegue simulado con validaciones de monitorización. La base de datos sigue siendo H2 en modo archivo.
 
 ### Endpoints principales
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/ingredientes` | Lista todos los ingredientes |
-| GET | `/api/ingredientes/{id}` | Obtiene un ingrediente por id |
+| GET | `/api/ingredientes` | Lista ingredientes |
+| GET | `/api/ingredientes/{id}` | Obtiene un ingrediente |
 | POST | `/api/ingredientes` | Crea un ingrediente |
 | PUT | `/api/ingredientes/{id}` | Actualiza un ingrediente |
 | DELETE | `/api/ingredientes/{id}` | Elimina un ingrediente |
-| POST | `/api/ingredientes/{idIngrediente}/lotes` | Registra un lote de un ingrediente |
-| GET | `/api/ingredientes/{idIngrediente}/lotes` | Lista los lotes de un ingrediente |
-| GET | `/api/ingredientes/{idIngrediente}/stock` | Consulta el stock de un ingrediente |
-
----
+| POST | `/api/ingredientes/{idIngrediente}/lotes` | Registra un lote |
+| GET | `/api/ingredientes/{idIngrediente}/lotes` | Lista lotes |
+| GET | `/api/ingredientes/{idIngrediente}/stock` | Consulta stock |
 
 ## 2. Tecnologías utilizadas
 
 | Área | Herramienta |
 |---|---|
-| Lenguaje / framework | Java 21, Spring Boot 4 |
-| Build | Maven (Maven Wrapper `mvnw`) |
-| Base de datos | H2 (modo archivo) |
-| Pruebas unitarias | JUnit 5 |
-| Cobertura de código | JaCoCo 0.8.14 |
-| Calidad y seguridad del código | SonarCloud (SonarQube Cloud) |
-| Seguridad de dependencias | Dependabot |
-| Contenedores | Docker (build multi-stage) |
-| Orquestación | Docker Compose |
-| CI/CD | GitHub Actions |
+| Lenguaje y framework | Java 21, Spring Boot 4 |
+| Build | Maven Wrapper |
+| Base de datos | H2 en modo archivo |
+| Pruebas | JUnit 5 |
+| Cobertura | JaCoCo 0.8.14 |
+| Calidad y análisis estático | SonarQube Cloud (SonarCloud) |
+| Escaneo de imágenes | Trivy |
+| Contenedores | Docker |
+| Orquestación local / CI | Docker Compose |
+| Orquestación en nube | Kubernetes en AWS EKS (eksctl, AWS Academy Learner Lab) |
+| Auditoría del clúster | AWS CloudWatch Logs (api y audit) |
+| Métricas de aplicación | Spring Boot Actuator y Micrometer |
+| Recolección de métricas | Prometheus 3.5.0 |
+| Visualización | Grafana 12.1.0 |
+| Almacenamiento de logs | Loki 3.5.0 |
+| Recolección de logs | Grafana Alloy 1.9.2 |
+| Métricas de CI/CD | Prometheus Pushgateway 1.11.1 |
+| Automatización | GitHub Actions |
 | Registro de imágenes | GitHub Container Registry (GHCR) |
-
----
 
 ## 3. Cómo ejecutar el proyecto
 
 ### Requisitos
-- Java 21 (solo para ejecución local sin Docker)
-- Docker Desktop (incluye Docker Compose v2)
 
-### Opción A: con Maven (local)
+- Git y acceso al repositorio.
+- Docker Desktop con Docker Compose v2.
+- Java 21 para ejecutar Maven directamente en el equipo.
+
 ```bash
-./mvnw spring-boot:run          # Windows: mvnw.cmd spring-boot:run
+git clone https://github.com/ianreyescollao/eva3-devops.git
+cd eva3-devops
+git checkout develop
 ```
 
-### Opción B: con Docker Compose (recomendada)
+### Opción A: Maven
+
 ```bash
-docker compose up -d --build                   # construye la imagen y levanta el servicio
-docker compose ps                              # verifica el estado
-curl http://localhost:8080/api/ingredientes    # prueba la API (responde [] si está vacía)
-docker compose down                            # detiene el entorno (down -v borra también los datos)
+./mvnw spring-boot:run
 ```
 
-### Ejecutar pruebas y ver cobertura
-```bash
-./mvnw clean verify
-# Reporte de cobertura: target/site/jacoco/index.html
+En Windows PowerShell:
+
+```powershell
+.\mvnw.cmd spring-boot:run
 ```
 
----
+### Opción B: Docker Compose (recomendada)
 
-## 4. Contenerización (Dockerfile)
+```bash
+docker compose up -d --build
+docker compose ps
+curl http://localhost:8080/api/ingredientes
+```
 
-El microservicio se contenedoriza con un **Dockerfile multi-stage**:
+La API devuelve `[]` si no existen ingredientes. En PowerShell se puede utilizar `curl.exe` o Postman.
 
-| Etapa | Imagen base | Función |
-|---|---|---|
-| `build` | `maven:3.9-eclipse-temurin-21` | Compila el proyecto y genera el `.jar` |
-| final | `eclipse-temurin:21-jre` | Contiene solo el JRE y el `.jar` |
+| Servicio | Dirección local |
+|---|---|
+| API | http://localhost:8080/api/ingredientes |
+| Actuator Health | http://localhost:8080/actuator/health |
+| Métricas Actuator | http://localhost:8080/actuator/prometheus |
+| Prometheus | http://localhost:9090 |
+| Targets de Prometheus | http://localhost:9090/targets |
+| Grafana | http://localhost:3000 |
+| Loki (estado) | http://localhost:3100/ready |
+| Alloy | http://localhost:12345 |
+| Pushgateway | http://localhost:9091 |
 
-**Por qué multi-stage:** la imagen final no incluye Maven, el JDK ni el código fuente, solo lo necesario para ejecutar la aplicación. Así la imagen es más liviana, se descarga más rápido y expone menos superficie de ataque.
+Para detener el entorno sin borrar los volúmenes:
 
-El archivo `.dockerignore` excluye `.git`, `target`, `data`, archivos del IDE y logs, para que el contexto de build sea pequeño y no se filtren archivos innecesarios dentro de la imagen.
+```bash
+docker compose down
+```
 
----
+**Advertencia:** `docker compose down -v` elimina los volúmenes, incluidos los datos H2 y de monitorización.
 
-## 5. Orquestación (Docker Compose)
+### Pruebas y cobertura
 
-El archivo `docker-compose.yml` define cómo se ejecuta el microservicio en el entorno simulado:
+```powershell
+.\mvnw.cmd clean verify
+```
 
-| Configuración | Valor | Propósito |
-|---|---|---|
-| `build` | `Dockerfile` del repositorio | Construye la imagen localmente |
-| `image` | `msvc-ingrediente:latest` | Nombre de la imagen (el pipeline la reemplaza por la del commit) |
-| `restart` | `unless-stopped` | Reinicia el contenedor automáticamente si falla |
-| `ports` | `8080:8080` | Expone la API |
-| `volumes` | `h2-data:/app/data` | Persiste la base de datos H2 aunque el contenedor se elimine |
-| `networks` | `backend` (bridge) | Red aislada, preparada para sumar más servicios |
-| `deploy.resources.limits` | 1 CPU / 768 MB | Evita que el contenedor consuma más recursos de los necesarios |
-| `deploy.resources.reservations` | 0,5 CPU / 384 MB | Recursos mínimos garantizados |
-| `JAVA_TOOL_OPTIONS` | `-XX:MaxRAMPercentage=75.0` | La JVM ajusta su memoria al límite del contenedor |
+En Linux: `./mvnw clean verify`. El reporte HTML está en `target/site/jacoco/index.html` y el XML en `target/site/jacoco/jacoco.xml`.
 
-Los límites de recursos y la política de reinicio son los **parámetros de escalabilidad y estabilidad** del entorno: definen cuánto consume cada instancia y permiten planificar cuántas réplicas caben en un servidor.
+## 4. Contenerización
 
----
+Se conserva la estrategia de Dockerfile multi-stage de la evaluación anterior: una etapa Maven con Java 21 construye el JAR y una etapa de ejecución con JRE 21 contiene la aplicación. El `.dockerignore` reduce el contexto de construcción. Las imágenes se escanean con Trivy antes de publicarse.
+
+## 5. Orquestación
+
+`docker-compose.yml` define seis servicios en la red `backend`:
+
+| Servicio | Función |
+|---|---|
+| `msvc-ingrediente` | API REST y base de datos H2 embebida |
+| `prometheus` | Recolección de métricas |
+| `grafana` | Dashboards y consulta de logs |
+| `loki` | Almacenamiento centralizado de logs |
+| `alloy` | Recolección de logs de Docker |
+| `pushgateway` | Recepción de métricas de trabajos CI/CD |
+
+El microservicio utiliza `h2-data:/app/data`, política `unless-stopped`, límites de 1 CPU y 768 MB, reservas de 0,5 CPU y 384 MB y `-XX:MaxRAMPercentage=75.0`. Los servicios de observabilidad exponen sus puertos en localhost. Los volúmenes permiten conservar datos de monitorización entre reinicios normales.
+
+### 5.1 AWS EKS
+
+El microservicio y el stack de observabilidad (Prometheus, Pushgateway, Loki, Alloy y Grafana) se despliegan en el namespace `cocinapp` de un clúster AWS EKS creado en AWS Academy Learner Lab.
+
+| Elemento | Archivo |
+|---|---|
+| Definición del clúster (eksctl, rol `LabRole`) | `k8s/cluster/cluster.yaml` |
+| Microservicio: Deployment con probes de Actuator, rolling update y LoadBalancer | `k8s/app/msvc-ingrediente.yaml` |
+| Observabilidad en Kubernetes | `k8s/observabilidad/` |
+| Despliegue con validaciones y rollback | `scripts/desplegar-eks.sh` |
+| Pruebas de fallas controladas | `.github/workflows/pruebas-fallas-eks.yml` |
+
+Prometheus descubre los pods automáticamente (`kubernetes_sd_configs`) y Alloy lee sus logs desde la API de Kubernetes. Loki y Grafana reutilizan la configuración de `monitoring/`. La guía completa (creación del clúster, secrets, costos, alertas y evidencias) está en [`docs/despliegue-eks.md`](docs/despliegue-eks.md).
 
 ## 6. Pipeline CI/CD
 
-El pipeline está en `.github/workflows/ci.yml` y está formado por **tres jobs encadenados con `needs`**. Si un job falla, los siguientes no se ejecutan.
+Archivo: `.github/workflows/ci.yml`.
+
+```mermaid
+flowchart TD
+    A[Push o Pull Request] --> B[JUnit y JaCoCo]
+    B --> C[SonarCloud cuando corresponde]
+    C --> D[Build Docker]
+    D --> E[Escaneo Trivy]
+    E --> F[Publicación GHCR en push]
+    F --> G[Despliegue simulado en develop o main]
+    G --> H[Pruebas de humo y observabilidad]
+    H --> I[Métricas CI/CD y artefactos]
+    I -->|push a main| J[Despliegue en AWS EKS]
+    J --> K[Rollout, pruebas de humo, Prometheus y Loki]
+    K --> L[Métricas CI/CD en Pushgateway del clúster]
+    K -->|Fallo| R[Rollback automático]
+    R --> X
+    B -->|Fallo| X[Pipeline detenido]
+    C -->|Fallo| X
+    E -->|Fallo| X
+```
+
+| Evento | Validaciones |
+|---|---|
+| Push a feature/** o hotfix/** | JUnit, JaCoCo, build, Trivy y publicación de imagen si aprueba |
+| PR hacia develop o main | Pruebas, cobertura, SonarCloud con Quality Gate, build y Trivy; sin publicación ni despliegue |
+| Push a develop | Pruebas, cobertura, build, Trivy, publicación y despliegue simulado |
+| Push a main | Igual que develop, con análisis SonarCloud y espera del Quality Gate; luego despliegue en AWS EKS si `EKS_HABILITADO=true` |
+
+### Job 1: `pruebas`
+
+- Configura Java 21 y ejecuta `./mvnw clean verify`.
+- Extrae la cobertura de líneas del XML JaCoCo y la entrega como output al job de despliegue.
+- Publica el artefacto `reporte-jacoco`.
+- Ejecuta SonarCloud en PR y push a main con `-Dsonar.qualitygate.wait=true`.
+
+### Job 2: `docker`
+
+Depende de `pruebas`. Construye la imagen localmente con Buildx, ejecuta Trivy, conserva `reporte-trivy` y publica en GHCR únicamente en push exitosos. Etiquetas: `sha-<commit completo>`, rama y `latest` para la rama principal.
+
+Registro: `ghcr.io/ianreyescollao/eva3-devops`.
+
+### Job 3: `deploy`
+
+Depende de `docker` y solo se ejecuta en push a develop o main. Descarga la imagen del SHA exacto y las imágenes de monitorización, levanta Docker Compose sin recompilar y verifica:
+
+- Disponibilidad de la API.
+- Recolección de métricas por Prometheus.
+- Disponibilidad de Grafana, Loki, Alloy y Pushgateway.
+- Recepción efectiva de logs del microservicio en Loki.
+- Recepción de métricas CI/CD en Prometheus.
+
+Genera el resumen de métricas y el artefacto `reporte-metricas-cicd`. Finalmente elimina el entorno temporal con `docker compose down -v`, incluso si falla una validación. Los entornos GitHub son `desarrollo` y `produccion`; este job valida el despliegue en el runner antes de pasar a la nube.
+
+### Job 4: `deploy-eks`
+
+Depende de `pruebas`, `docker` y `deploy`, y solo se ejecuta en push a main con la variable `EKS_HABILITADO=true`. Usa el entorno GitHub `produccion-eks` y un grupo de concurrencia que impide dos despliegues simultáneos.
+
+1. Verifica las credenciales del Learner Lab (`aws sts get-caller-identity`).
+2. Configura `kubectl` con `aws eks update-kubeconfig`.
+3. Ejecuta `scripts/desplegar-eks.sh` con la imagen `sha-<commit>` que ya pasó Trivy.
+4. Publica el artefacto `estado-eks` con deployments, pods, servicios, historial de rollout y eventos.
+
+Si el microservicio no queda listo o falla la prueba de humo, el script ejecuta `kubectl rollout undo` y el job termina en error. Detalle en [`docs/despliegue-eks.md`](docs/despliegue-eks.md).
+
+## 7. Observabilidad y logs
 
 ```mermaid
 flowchart LR
-    A[Push / Pull Request] --> B[Job 1<br/>JUnit + JaCoCo + SonarCloud]
-    B -->|OK| C[Job 2<br/>Build y push imagen Docker]
-    C -->|OK y rama develop/main| D[Job 3<br/>Despliegue simulado<br/>Docker Compose]
-    B -->|Falla| X[Pipeline bloqueado]
-    C -->|Falla| X
+    A[Spring Boot Actuator / Micrometer] --> P[Prometheus]
+    C[GitHub Actions] --> G[Pushgateway]
+    G --> P
+    D[Logs Docker] --> L[Alloy]
+    L --> K[Loki]
+    P --> F[Grafana]
+    K --> F
 ```
 
-### Cuándo se ejecuta
+Actuator expone `health`, `info`, `metrics` y `prometheus`. Prometheus consulta el endpoint `/actuator/prometheus` cada 15 segundos. Alloy recoge logs de Docker y los envía a Loki; Grafana consulta Prometheus y Loki como fuentes de datos.
 
-| Evento | Ramas | Jobs que corren |
-|---|---|---|
-| `push` | `feature/**` | Pruebas + Build de imagen |
-| `pull_request` | hacia `develop` o `main` | Pruebas + Build de imagen (sin publicar) |
-| `push` (merge) | `develop` | Pruebas + Build y push + **Despliegue en entorno `desarrollo`** |
-| `push` (merge) | `main` | Pruebas + **Quality Gate obligatorio** + Build y push + **Despliegue en entorno `produccion`** |
-
-### Job 1: JUnit, JaCoCo y SonarCloud
-1. Descarga el repositorio (con historial completo, necesario para SonarCloud).
-2. Configura Java 21 (Temurin) con caché de dependencias Maven.
-3. Ejecuta `./mvnw clean verify`: compila, corre las pruebas JUnit y genera el reporte JaCoCo. **Si una prueba falla, el pipeline se detiene.**
-4. Publica el reporte de cobertura como artefacto (`reporte-jacoco`).
-5. Envía el análisis a SonarCloud. En `main` espera el resultado del Quality Gate (`sonar.qualitygate.wait=true`) y **falla si no se cumple**.
-
-### Job 2: Build y push de imagen Docker
-1. Construye la imagen con Docker Buildx, usando la caché de GitHub Actions para acelerar builds sucesivos.
-2. Genera las etiquetas de la imagen con `docker/metadata-action`:
-   - `sha-<commit completo>`: identifica exactamente qué código contiene la imagen.
-   - `<rama>`: por ejemplo, `develop`.
-   - `latest`: solo en la rama principal.
-3. En eventos `push` publica la imagen en **GitHub Container Registry** (`ghcr.io/ianreyescollao/eva2-devops`). En los PR solo la construye, para validar que el Dockerfile funciona.
-
-### Job 3: Despliegue simulado con Docker Compose
-Solo se ejecuta con **push a `develop` o `main`**, es decir, después de un merge aprobado.
-1. Descarga desde GHCR **la imagen exacta del commit** (`sha-<commit>`).
-2. Levanta el entorno con `docker compose up -d --no-build`, usando la imagen ya construida, sin recompilar.
-3. Ejecuta una **prueba de humo**: consulta `GET /api/ingredientes` hasta 30 veces, cada 5 segundos. Si la API no responde, muestra los logs y el job falla.
-4. Baja el entorno (`docker compose down -v`) aunque el job haya fallado.
-
-El job usa **GitHub Environments** (`desarrollo` / `produccion`), así que cada despliegue queda registrado en la sección *Deployments* del repositorio.
-
----
-
-## 7. Calidad del software
-
-La calidad se garantiza con varias capas de control automático:
-
-| Control | Herramienta | Qué asegura |
-|---|---|---|
-| Pruebas unitarias | JUnit 5 | Que la lógica de controladores, servicios, repositorios, mapper y modelo funcione correctamente |
-| Cobertura | JaCoCo | Mide qué porcentaje del código ejecutan las pruebas. El reporte queda como artefacto en cada ejecución y se envía a SonarCloud |
-| Análisis estático | SonarCloud | Detecta bugs, code smells, duplicación y problemas de seguridad en cada cambio |
-| Quality Gate | SonarCloud | Define condiciones mínimas (calificación de seguridad, fiabilidad, cobertura y duplicación en código nuevo). Si no se cumplen, el cambio se bloquea |
-| Protección de ramas | GitHub | `develop` y `main` exigen que los checks *JUnit, JaCoCo y SonarCloud* y *SonarCloud Code Analysis* estén en verde antes de permitir el merge |
-
-### Bloqueo del pipeline si falla el análisis
-El bloqueo funciona en dos niveles:
-
-1. **En los Pull Requests**, el check *SonarCloud Code Analysis* es obligatorio (*Required*). Si el Quality Gate falla, GitHub **no permite hacer el merge**.
-2. **En `main` (producción)**, el pipeline espera el resultado del Quality Gate. Si falla, el job 1 termina con error y **no se construye ni se despliega la imagen**.
-
-> **Nota técnica:** el plan gratuito de SonarCloud no permite consultar el Quality Gate de ramas distintas a la principal desde el pipeline. Por eso la espera (`sonar.qualitygate.wait`) está activa solo en `main`, y en las demás ramas el bloqueo lo aplica la protección de ramas de GitHub.
-
----
-
-## 8. Seguridad
-
-| Medida | Implementación |
+| Archivo | Función |
 |---|---|
-| **Análisis de dependencias** | Dependabot revisa semanalmente las dependencias de **Maven** y de **GitHub Actions** y abre PR automáticos hacia `develop` cuando hay versiones nuevas o vulnerabilidades |
-| **Análisis de código (SAST)** | SonarCloud analiza el código Java y los workflows de GitHub Actions en cada PR |
-| **Acciones fijadas por SHA** | Las acciones de terceros (`docker/*`) están fijadas al hash completo del commit, no a una etiqueta como `@v3`. Las etiquetas pueden moverse si un repositorio es comprometido; el hash no |
-| **Permisos mínimos** | Cada job declara solo los permisos que necesita (`contents: read`; `packages: write` solo en el job que publica la imagen) |
-| **Gestión de secretos** | `SONAR_TOKEN` se guarda como *GitHub Secret*. Para GHCR se usa el `GITHUB_TOKEN` temporal que GitHub genera en cada ejecución; no hay credenciales en el código |
-| **Imagen mínima** | La imagen final solo contiene el JRE y el `.jar` (multi-stage) |
+| `monitoring/prometheus/prometheus.yml` | Targets e intervalo de recolección |
+| `monitoring/grafana/provisioning/` | Aprovisionamiento de fuentes y dashboards |
+| `monitoring/grafana/provisioning/dashboards/cocinapp.json` | Dashboard de CocinApp |
+| `monitoring/loki/loki.yml` | Configuración de Loki |
+| `monitoring/alloy/config.alloy` | Recolección y envío de logs |
 
-### Caso real: bloqueo por seguridad (PR #9)
-Al incorporar las acciones de Docker al pipeline, SonarCloud detectó 5 problemas de seguridad (*"Use full commit SHA hash for this dependency"*). La calificación de seguridad del código nuevo bajó a **C** y el Quality Gate **bloqueó el merge**. Se corrigió fijando cada acción a su commit SHA y el Quality Gate volvió a aprobar. Esto demuestra que los controles de seguridad del pipeline funcionan como barrera real.
+Consultas de ejemplo:
 
----
-
-## 9. Trazabilidad
-
-Cada cambio se puede seguir desde el código hasta su despliegue:
-
-```mermaid
-flowchart LR
-    I[Rama feature/*] --> PR[Pull Request<br/>revisado y con checks]
-    PR --> M[Merge a develop/main<br/>commit SHA]
-    M --> R[Ejecución en GitHub Actions<br/>logs + artefactos]
-    R --> IMG[Imagen en GHCR<br/>tag sha-commit]
-    IMG --> DEP[Deployment registrado<br/>entorno desarrollo / produccion]
+```promql
+up{job="msvc-ingrediente"}
+process_cpu_usage{job="msvc-ingrediente"} * 100
+sum(jvm_memory_used_bytes{job="msvc-ingrediente"})
+sum(logback_events_total{job="msvc-ingrediente",level="error"})
 ```
 
-| Elemento | Dónde se ve | Qué permite rastrear |
-|---|---|---|
-| Commit (SHA) | Historial de Git | Qué cambió, quién y cuándo |
-| Pull Request | Pestaña *Pull requests* | Por qué se hizo el cambio, revisión y resultado de los checks |
-| Ejecución del pipeline | Pestaña *Actions* | Resultado de cada etapa, logs y duración |
-| Artefactos | Ejecución en *Actions* | Reporte de cobertura JaCoCo de ese commit |
-| Análisis de calidad | SonarCloud / comentario del bot en el PR | Estado del Quality Gate de ese cambio |
-| Imagen Docker | *Packages* (GHCR) | Etiqueta `sha-<commit>`: qué código exacto contiene cada imagen |
-| Despliegue | Sección *Deployments* / *Environments* | Qué commit está desplegado en cada entorno |
+En Grafana Explore, seleccionando Loki:
 
-Como el despliegue descarga la imagen etiquetada con el SHA del commit que lo disparó, **lo que se prueba es exactamente lo que se despliega**.
-
----
-
-## 10. Estrategia de ramas y Pull Requests
-
-```
-feature/*  ──PR──▶  develop  ──PR (release)──▶  main
+```logql
+{job="msvc-ingrediente"}
 ```
 
-- **`main`**: versión estable (producción).
-- **`develop`**: integración de funcionalidades (entorno de desarrollo).
-- **`feature/<tarea>`**: una rama por tarea. Se integra a `develop` solo mediante Pull Request con todos los checks en verde.
+## 8. Dashboard CI/CD
 
-| PR | Rama | Contenido |
-|---|---|---|
-| #1 | `feature/JUnit` | Pruebas unitarias con JUnit y ejecución en GitHub Actions |
-| #2 | `feature/jacoco` | Cobertura con JaCoCo |
-| #3 | `feature/sonarCloud` | Integración con SonarCloud |
-| #6 | `feature/dependabot` | Configuración de Dependabot |
-| #7 | `feature/docker` | Dockerfile y `.dockerignore` |
-| #8 | `feature/docker-compose` | Orquestación con Docker Compose |
-| #9 | `feature/cicd` | Build de imagen, bloqueo por calidad y despliegue automático |
-| — | `feature/docs` | Documentación (este README) |
+Dashboard: **CocinApp - Monitorizacion y CI/CD**. Contiene 12 paneles: disponibilidad, CPU, memoria JVM, peticiones HTTP, eventos ERROR, uptime, históricos de CPU y memoria, cobertura JaCoCo, tiempo de despliegue, estado de despliegue e ID de ejecución.
 
-Además, se usó la rama `feature/test-bloqueo` con una prueba que falla a propósito, para verificar que el pipeline bloquea la integración cuando una prueba no pasa.
+### Métricas del pipeline
 
----
-
-## 11. Relación con los indicadores de evaluación
-
-| Indicador | Cómo se cumple |
+| Métrica | Significado |
 |---|---|
-| **IE1** – Uso de contenedores | Dockerfile multi-stage con imagen final basada en JRE; la imagen se construye en el pipeline y se publica en GHCR |
-| **IE2** – Pruebas automatizadas | JUnit + JaCoCo en cada push y PR; el pipeline se detiene si una prueba falla; reporte de cobertura como artefacto |
-| **IE3** – Escalabilidad y seguridad | Límites y reservas de CPU/memoria, política de reinicio, Dependabot, SonarCloud con Quality Gate, bloqueo de merge, acciones fijadas por SHA, permisos mínimos y secretos |
-| **IE4** – Despliegue automático y trazable | Despliegue automático con Docker Compose al integrar en `develop`/`main`, prueba de humo, imágenes etiquetadas por commit y despliegues registrados por entorno |
-| **IE5** – Orquestación | Docker Compose con red dedicada, volumen persistente, límites de recursos y reinicio automático |
+| `cicd_test_coverage_percent` | Cobertura de líneas JaCoCo |
+| `cicd_deployment_duration_seconds` | Tiempo desde el inicio del despliegue hasta disponibilidad de la API |
+| `cicd_deployment_success` | Valor 1 para despliegue y validaciones exitosas |
+| `cicd_pipeline_run_id` | Identificador de ejecución GitHub Actions |
+| `cicd_deployment_timestamp_seconds` | Momento del último despliegue en EKS |
 
----
+El runner genera `metricas-cicd.prom`, lo envía automáticamente a su Pushgateway y verifica los valores mediante Prometheus. El artefacto permite trasladar los resultados al entorno local.
 
-## 12. Verificación
+En EKS el traslado es automático: `deploy-eks` publica las métricas en el Pushgateway del clúster con las etiquetas `branch` y `entorno=eks`, y el dashboard de Grafana en EKS muestra la cobertura, el tiempo y el estado de cada despliegue de producción. Además se registra `cicd_deployment_timestamp_seconds`, y un despliegue fallido queda como `cicd_deployment_success 0`.
 
-Para comprobar el funcionamiento del proyecto:
+### Visualización local de métricas reales
 
-**Ejecución local**
-1. Clonar el repositorio y, en la raíz, ejecutar `docker compose up -d --build`.
-2. Verificar con `docker compose ps` que el contenedor esté en ejecución.
-3. Abrir `http://localhost:8080/api/ingredientes` (responde `[]` si no hay datos).
-4. Ejecutar `./mvnw clean verify` y abrir `target/site/jacoco/index.html` para ver la cobertura.
+Descargar `reporte-metricas-cicd` desde la ejecución exitosa de Actions, descomprimirlo y ejecutar desde la carpeta que contiene el archivo:
 
-**En GitHub**
-| Qué revisar | Dónde |
+```powershell
+curl.exe -f -X PUT -H "Content-Type: text/plain" --data-binary "@metricas-cicd.prom" "http://localhost:9091/metrics/job/cicd/branch/develop"
+```
+
+Esperar el siguiente scrape de Prometheus y abrir el dashboard en Grafana. Usar la etiqueta de rama correspondiente a la ejecución descargada.
+
+### Resultados registrados
+
+| Indicador | Resultado observado |
+|---|---:|
+| Disponibilidad | UP |
+| CPU | 0,820 % |
+| Memoria JVM | 147 MiB |
+| Peticiones HTTP acumuladas | 102 |
+| Eventos ERROR acumulados | 0 |
+| Tiempo de funcionamiento | 25,9 minutos |
+| Cobertura de líneas JaCoCo | 47,94 % |
+| Tiempo de despliegue simulado | 20 segundos |
+| Estado | EXITOSO |
+| ID de ejecución | [46230422381](https://github.com/ianreyescollao/eva3-devops/actions/runs/46230422381) |
+
+Los valores de aplicación corresponden a una captura local; las métricas CI/CD provienen del artefacto de la ejecución indicada. No representan un despliegue en AWS ni un objetivo permanente de rendimiento.
+
+## 9. Calidad del software
+
+JUnit valida el comportamiento de la aplicación; JaCoCo mide cobertura; SonarCloud analiza calidad y seguridad del código. El Quality Gate se espera en los análisis de PR y main. La protección de ramas exige checks obligatorios antes de integrar cambios.
+
+Proyecto SonarCloud: `ianreyescollao_eva3-devops`. La cobertura global de líneas registrada (47,94 %) no debe confundirse con la cobertura de código nuevo mostrada en un PR.
+
+## 10. Seguridad y cumplimiento
+
+| Control | Implementación |
 |---|---|
-| Ejecuciones del pipeline y sus 3 jobs | Pestaña **Actions** → workflow *CI - Calidad de Codigo* |
-| Prueba de humo del despliegue | Job *Despliegue simulado con Docker Compose* → paso *Prueba de humo* |
-| Reporte de cobertura JaCoCo | Artefacto `reporte-jacoco` en cada ejecución |
-| Imagen publicada con etiqueta por commit | Sección **Packages** del repositorio |
-| Despliegues por entorno | Sección **Deployments** (`desarrollo` / `produccion`) |
-| Bloqueo por seguridad y su corrección | PR **#9** → pestaña *Checks* y comentario de SonarCloud |
-| Historial de integración por tarea | Pestaña **Pull requests** (cerrados) |
+| SAST y Quality Gate | SonarCloud |
+| Vulnerabilidades de imagen | Trivy, severidades HIGH y CRITICAL |
+| Bloqueo de vulnerabilidades | `exit-code: '1'`, análisis de OS y librerías, incluye vulnerabilidades sin corrección |
+| Evidencia de seguridad | Artefacto `reporte-trivy` y logs |
+| Integridad de acciones | Acciones fijadas a SHA completo |
+| Permisos mínimos | Permisos definidos por job |
+| Secretos | `SONAR_TOKEN` y `GITHUB_TOKEN` |
+| Protección de integración | Checks requeridos en GitHub |
 
-## 13. Limitaciones y mejoras futuras
+Estos controles corresponden a políticas técnicas automatizadas; no constituyen una certificación normativa externa.
 
-- **Base de datos:** se usa H2 embebida, por lo que Docker Compose orquesta un único contenedor. Como mejora, se puede agregar un servicio de base de datos independiente (por ejemplo, MySQL) con `healthcheck` y `depends_on: condition: service_healthy`.
-- **Plan gratuito de SonarCloud:** no permite esperar el Quality Gate desde el pipeline en ramas que no son `main`; el bloqueo en esas ramas lo cubre la protección de ramas.
-- **Entorno simulado:** el despliegue se hace en el runner de GitHub Actions, que es temporal. Un siguiente paso sería desplegar en una nube real o en Kubernetes.
-- **Imagen Docker:** se puede optimizar aún más con caché de dependencias por capas y ejecución con un usuario no-root.
+## 11. Bloqueo automático del pipeline
 
----
+Evidencia: [Pull Request #7](https://github.com/ianreyescollao/eva3-devops/pull/7), rama `feature/prueba-bloqueo-pipeline`.
 
-## 14. Declaración de uso de Inteligencia Artificial
+1. Se creó temporalmente `PipelineBloqueoTest.java` con una aserción `assertTrue(false, ...)`.
+2. JUnit falló tanto en push como en pull request.
+3. Los jobs dependientes de construcción y despliegue quedaron omitidos.
+4. GitHub bloqueó el merge por checks obligatorios fallidos.
+5. Se eliminó la prueba intencional en un segundo commit.
+6. Las validaciones volvieron a aprobar, incluyendo Quality Gate y Trivy, permitiendo la integración.
 
-De acuerdo con las indicaciones de la evaluación, se declara el uso de las siguientes herramientas (citadas según https://bibliotecas.duoc.cl/ia):
+La prueba demuestra el bloqueo ante una falla de calidad. Trivy también está configurado para detener la publicación ante vulnerabilidades HIGH o CRITICAL; este caso no equivale a una demostración independiente de un fallo de Trivy.
 
-| Herramienta | Uso | Validación por el equipo |
+### Rollback automático en EKS
+
+`scripts/desplegar-eks.sh` protege el entorno productivo: si la nueva versión no pasa la `readinessProbe` dentro del tiempo límite o falla la prueba de humo, se restaura la revisión anterior y el pipeline se detiene. Gracias a `maxUnavailable: 0`, la versión anterior no deja de atender durante el intento.
+
+El workflow manual **Pruebas de fallas EKS** demuestra dos escenarios:
+
+| Escenario | Resultado esperado |
+|---|---|
+| `despliegue-defectuoso` | Imagen inexistente → rollout fallido → rollback → servicio UP con la imagen anterior |
+| `caida-servicio` | Microservicio en 0 réplicas → alerta `MicroservicioCaido` activa en Prometheus → restauración |
+
+## 12. Trazabilidad y estrategia de ramas
+
+```text
+feature/* → Pull Request → develop → Pull Request de release → main
+```
+
+- `main`: rama estable.
+- `develop`: integración de funcionalidades.
+- `feature/*`: implementación por tarea y validación mediante PR.
+
+| PR | Cambio |
+|---|---|
+| [#1](https://github.com/ianreyescollao/eva3-devops/pull/1) | Configuración SonarCloud para EVA3 |
+| [#4](https://github.com/ianreyescollao/eva3-devops/pull/4) | Monitorización con Grafana |
+| [#5](https://github.com/ianreyescollao/eva3-devops/pull/5) | Monitorización de logs con Loki |
+| [#6](https://github.com/ianreyescollao/eva3-devops/pull/6) | Seguridad con Trivy |
+| [#7](https://github.com/ianreyescollao/eva3-devops/pull/7) | Prueba de bloqueo y recuperación |
+| [#8](https://github.com/ianreyescollao/eva3-devops/pull/8) | Dashboard CI/CD con cobertura y despliegue |
+
+Actuator y Prometheus también forman parte de la implementación.
+
+La trazabilidad relaciona rama, PR, commit SHA, ejecución Actions, reportes JaCoCo/Trivy/métricas, imagen GHCR y registro del despliegue simulado.
+
+## 13. Indicadores de evaluación
+
+| Indicador | Ponderación | Evidencia del trabajo realizado |
+|---|---:|---|
+| IE1 – Monitorización, logs, métricas, errores y disponibilidad | 20 % | Implementado para msvc-ingrediente con Actuator, Prometheus, Grafana, Loki y Alloy |
+| IE2 – Orquestación en nube con monitorización y trazabilidad | 20 % | Despliegue automatizado en AWS EKS desde el pipeline, con Prometheus, Loki, Alloy, Grafana y Pushgateway configurados en el clúster; trazabilidad por SHA y `change-cause`; precedido por el despliegue simulado con Docker Compose |
+| IE3 – Dashboard de métricas clave integrado al CI/CD | 10 % | Dashboard operativo en local y en EKS; en EKS las métricas CI/CD se publican automáticamente en cada despliegue |
+| IE4 – Documentación e integración de herramientas | 10 % | Documentación de la integración de herramientas en el pipeline CI/CD |
+| IE5 – Políticas de cumplimiento automatizadas | 20 % | SonarCloud, Trivy, protección de ramas y controles de seguridad |
+| IE6 – Interrupción automática ante falla crítica de seguridad o calidad | 20 % | Bloqueo por calidad demostrado en PR #7; control Trivy configurado; rollback automático en EKS demostrado con el workflow de pruebas de fallas |
+
+La tabla relaciona las evidencias disponibles con los indicadores de la rúbrica; no asigna una calificación.
+
+## 14. Verificación y evidencias
+
+| Qué verificar | Dónde |
+|---|---|
+| API y Actuator | Postman o navegador, puerto 8080 |
+| Targets UP | Prometheus `/targets` |
+| Logs del microservicio | Grafana Explore / Loki |
+| Dashboard completo | Grafana / CocinApp |
+| Pruebas, cobertura y seguridad | GitHub Actions y artefactos |
+| Bloqueo y recuperación | PR #7, commits y checks |
+| Métricas reales del pipeline | Resumen Actions y `reporte-metricas-cicd` |
+| Imagen publicada | GHCR, etiqueta SHA |
+| Despliegue en EKS | Job `deploy-eks`, resumen de Actions y artefacto `estado-eks` |
+| Recursos del clúster | `kubectl -n cocinapp get pods,svc` |
+| Dashboard en la nube | Grafana por LoadBalancer de EKS |
+| Alertas | Prometheus → Alerts |
+| Rollback y detección de caídas | Workflow **Pruebas de fallas EKS** |
+| Auditoría del plano de control | CloudWatch Logs `/aws/eks/cocinapp-eks/cluster` |
+| Capturas | `Evidencia/eks/` |
+
+
+## 15. Declaración de uso de inteligencia artificial
+
+| Herramienta | Uso | Partes del proyecto |
 |---|---|---|
-| Claude (Anthropic) | Apoyo en la configuración de Docker Compose y del pipeline de GitHub Actions, interpretación de los errores de SonarCloud (limitación del plan gratuito y fijación de acciones por SHA) y estructura de la documentación técnica de este README. | Cada cambio se aplicó manualmente, se probó localmente con Docker y se validó en GitHub Actions mediante Pull Requests antes de integrarlo. Las decisiones de diseño y la revisión final fueron del equipo. |
+| Claude (Anthropic), modelo Claude Opus 5.5 | Apoyo en la redacción de manifiestos Kubernetes, del script `scripts/desplegar-eks.sh`, del job `deploy-eks`, del workflow de pruebas de fallas y de la documentación de EKS (`docs/despliegue-eks.md` y secciones 5.1, 6, 8, 11, 13 y 14 de este README) | Despliegue en AWS EKS y documentación asociada |
 
----
+Criterios aplicados:
 
-## 15. Conclusiones y reflexiones individuales
+- Todo el contenido generado fue revisado por el equipo antes de integrarse mediante Pull Request.
+- La configuración se validó ejecutando el pipeline y las pruebas de fallas sobre el clúster EKS; las evidencias están en `Evidencia/eks/`.
+- Las decisiones de diseño (una réplica por el uso de H2, `emptyDir` por las restricciones de IAM del Learner Lab, exposición de API y Grafana por LoadBalancer) fueron revisadas y aceptadas por el equipo.
 
-### Distribución del trabajo
+Referencia: Anthropic. (2026). *Claude* (modelo Claude Opus 5.5) [Modelo de lenguaje de gran tamaño]. https://claude.ai
 
-| Integrante | Tareas | Pull Requests |
-|---|---|---|
-| Ian Reyes Collao | Pruebas unitarias con JUnit, cobertura con JaCoCo, integración con SonarCloud, configuración de Dependabot, Dockerfile y prueba de bloqueo del pipeline | #1, #2, #3, #6, #7 y `feature/test-bloqueo` |
-| Joaquín Ferrada Castillo | Orquestación con Docker Compose, ampliación del pipeline (build de imagen, bloqueo por Quality Gate y despliegue automático), corrección de seguridad en SonarCloud y documentación | #8, #9 y `feature/docs` |
+## 16. Conclusiones y reflexiones individuales
 
 ### Conclusión del equipo
-Al principio el proyecto tenía pruebas y análisis de calidad, pero nada impedía que un cambio con errores llegara a las ramas principales, y no había forma automática de desplegar. Ahora cada cambio pasa por pruebas, análisis de calidad y seguridad, construcción de la imagen y despliegue, y si algo falla, no avanza.
 
-Lo mejor fue ver que los controles funcionan de verdad: la prueba de bloqueo detuvo la integración y, en el PR #9, SonarCloud frenó un cambio nuestro por un problema de seguridad que no habíamos notado. Trabajar con ramas y Pull Requests también nos ayudó a ordenarnos. Quedó pendiente separar la base de datos en su propio contenedor y optimizar la imagen Docker.
+La Evaluación 3 extendió el pipeline de la Evaluación 2 desde un flujo que solo construía y desplegaba a uno que también observa y protege. El microservicio expone métricas con Actuator, Prometheus las recolecta, Loki centraliza los logs y Grafana reúne en un dashboard tanto el estado de la aplicación como los indicadores del propio pipeline. SonarCloud, Trivy y la protección de ramas impiden que un cambio con fallas de calidad o vulnerabilidades críticas llegue a `main`, y el rollback automático en EKS impide que una versión que no levanta reemplace a la que está en servicio.
 
+El aprendizaje principal fue que la observabilidad no se agrega al final: hay que diseñarla junto con el despliegue. Que Prometheus descubra los pods por sí solo, o que el pipeline verifique que llegan métricas y logs antes de dar un despliegue por exitoso, convierte el monitoreo en una condición de calidad y no solo en una pantalla para mirar.
+
+### Reflexión individual – Ian Reyes Collao
+
+Mi trabajo se concentró en la observabilidad y la seguridad del pipeline: Actuator y Micrometer, Prometheus, Grafana, Loki con Alloy, el escaneo con Trivy, el dashboard con métricas CI/CD y la prueba de bloqueo del pipeline. Lo que más me costó fue lograr que el pipeline no solo levantara los servicios, sino que comprobara que realmente funcionaban: que Prometheus tuviera el target arriba y que Loki recibiera logs del contenedor. Al principio confiaba en que si el contenedor arrancaba todo estaba bien, y aprendí que eso no basta.
+
+También me quedó claro el valor de las reglas de calidad automáticas. Fijar las acciones a un SHA parecía un detalle hasta que SonarCloud lo marcó como riesgo, y la prueba intencional del PR #7 me mostró en la práctica cómo un check obligatorio detiene una integración. Como mejora pendiente, me gustaría demostrar el bloqueo de Trivy con una imagen vulnerable real y no solo dejarlo configurado.
+
+### Reflexión individual – Joaquín Ferrada Castillo
+
+Mi aporte en esta evaluación fue llevar el proyecto a un entorno real: el despliegue en AWS EKS, su automatización dentro del pipeline, el rollback automático y las pruebas de fallas, además de la documentación de esa parte. En la Evaluación 2 había trabajado con Docker Compose, y pasar a Kubernetes me obligó a pensar en cosas que antes no aparecían, como las probes de salud, la estrategia de actualización y los permisos mínimos que necesita cada componente.
+
+Trabajar con AWS Academy también fue un aprendizaje: no poder crear roles IAM, que las credenciales venzan cada pocas horas y que el clúster consuma presupuesto aunque no se use obligan a tomar decisiones prácticas, como usar `LabRole`, habilitar el despliegue con una variable y borrar el clúster al terminar. Lo que más valoro es la prueba de despliegue defectuoso: ver que una imagen rota no deja sin servicio a los usuarios, porque Kubernetes mantiene la versión anterior y el pipeline la restaura, me dio confianza en que el proceso protege producción y no solo la documenta.

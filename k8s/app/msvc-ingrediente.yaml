@@ -1,0 +1,103 @@
+# Microservicio msvc-ingrediente
+# La imagen __IMAGEN__ se reemplaza en el despliegue por la imagen del commit
+# (ghcr.io/...:sha-<commit>), que ya paso JUnit, SonarCloud y Trivy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: msvc-ingrediente
+  labels:
+    app: msvc-ingrediente
+spec:
+  # Una replica: la base H2 es embebida y local a cada pod
+  replicas: 1
+  revisionHistoryLimit: 5
+  # Si el pod no queda listo en este tiempo el rollout se marca fallido
+  progressDeadlineSeconds: 240
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # La version anterior sigue atendiendo hasta que la nueva este lista
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: msvc-ingrediente
+  template:
+    metadata:
+      labels:
+        app: msvc-ingrediente
+    spec:
+      imagePullSecrets:
+        # Opcional: solo se crea si el paquete GHCR es privado
+        - name: ghcr-pull
+      containers:
+        - name: msvc-ingrediente
+          image: __IMAGEN__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_APPLICATION_NAME
+              value: msvc-ingrediente
+            - name: PORT
+              value: "8080"
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=75.0"
+            # La consola H2 no se expone en el entorno publico
+            - name: SPRING_H2_CONSOLE_ENABLED
+              value: "false"
+            # Trazabilidad: commit desplegado visible en el pod
+            - name: APP_COMMIT_SHA
+              value: "__COMMIT__"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+          # Spring Boot habilita estos endpoints al detectar Kubernetes
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: datos
+              mountPath: /app/data
+      volumes:
+        # Datos de demostracion; se pierden al recrear el pod
+        - name: datos
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: msvc-ingrediente
+  labels:
+    app: msvc-ingrediente
+spec:
+  # Expone la API publicamente mediante un balanceador de AWS
+  type: LoadBalancer
+  selector:
+    app: msvc-ingrediente
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
