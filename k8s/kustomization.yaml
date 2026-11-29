@@ -1,0 +1,21 @@
+# Recursos desplegados en EKS por scripts/desplegar-eks.sh
+# Las ConfigMaps de Loki y Grafana se generan desde monitoring/ en el script,
+# para usar la misma configuracion que Docker Compose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: cocinapp
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: cocinapp
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - app/msvc-ingrediente.yaml
+  - observabilidad/prometheus.yaml
+  - observabilidad/pushgateway.yaml
+  - observabilidad/loki.yaml
+  - observabilidad/alloy.yaml
+  - observabilidad/grafana.yaml

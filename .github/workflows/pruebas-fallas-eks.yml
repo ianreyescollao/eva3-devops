@@ -1,0 +1,146 @@
+# Pruebas de fallas controladas sobre el entorno EKS.
+# Se ejecuta manualmente desde Actions > "Pruebas de fallas EKS" > Run workflow.
+#
+#  - despliegue-defectuoso: intenta desplegar una imagen inexistente. El
+#    rollout no termina, el script hace rollback y el servicio sigue
+#    respondiendo con la version anterior.
+#  - caida-servicio: deja el microservicio sin pods. Prometheus dispara la
+#    alerta MicroservicioCaido y luego se restaura el servicio.
+name: Pruebas de fallas EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      escenario:
+        description: Falla a simular
+        required: true
+        type: choice
+        options:
+          - despliegue-defectuoso
+          - caida-servicio
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eks-produccion
+  cancel-in-progress: false
+
+jobs:
+  prueba:
+    name: Falla simulada - ${{ inputs.escenario }}
+    runs-on: ubuntu-latest
+
+    environment:
+      name: produccion-eks
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      EKS_CLUSTER: ${{ vars.EKS_CLUSTER || 'cocinapp-eks' }}
+      NS: cocinapp
+      APP: msvc-ingrediente
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar acceso a EKS
+        run: |
+          aws sts get-caller-identity --query Arn --output text
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+      - name: Registrar version en servicio
+        run: |
+          IMAGEN=$(kubectl -n "$NS" get deployment "$APP" -o jsonpath='{.spec.template.spec.containers[0].image}')
+          echo "IMAGEN_SANA=$IMAGEN" >> "$GITHUB_ENV"
+          echo "Version en servicio: $IMAGEN"
+
+      # ---------- Escenario 1 ----------
+      - name: Desplegar imagen defectuosa
+        if: inputs.escenario == 'despliegue-defectuoso'
+        env:
+          IMAGE: ghcr.io/ianreyescollao/eva3-devops:imagen-inexistente
+          COMMIT_SHA: falla-simulada-${{ github.run_id }}
+          BRANCH: prueba-fallas
+          RUN_ID: ${{ github.run_id }}
+          ROLLOUT_TIMEOUT: 120s
+        run: |
+          set +e
+          ./scripts/desplegar-eks.sh
+          CODIGO=$?
+          set -e
+
+          if [ "$CODIGO" -eq 0 ]; then
+            echo "ERROR: el despliegue defectuoso no fue detenido"
+            exit 1
+          fi
+          echo "OK: el despliegue defectuoso fue detenido (codigo $CODIGO)"
+
+      - name: Verificar rollback y continuidad del servicio
+        if: inputs.escenario == 'despliegue-defectuoso'
+        run: |
+          ACTUAL=$(kubectl -n "$NS" get deployment "$APP" -o jsonpath='{.spec.template.spec.containers[0].image}')
+          echo "Imagen actual: $ACTUAL"
+          test "$ACTUAL" = "$IMAGEN_SANA"
+
+          kubectl -n "$NS" port-forward "svc/$APP" 18080:80 >/dev/null 2>&1 &
+          sleep 5
+          curl -fsS http://127.0.0.1:18080/actuator/health
+          echo
+          kubectl -n "$NS" rollout history "deployment/$APP"
+
+          {
+            echo "## Prueba: despliegue defectuoso"
+            echo ""
+            echo "| Paso | Resultado |"
+            echo "| --- | --- |"
+            echo "| Imagen defectuosa | Rollout no completado, pipeline detenido |"
+            echo "| Rollback automatico | Restaurada \`$ACTUAL\` |"
+            echo "| Salud del servicio | UP |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------- Escenario 2 ----------
+      - name: Simular caida del microservicio
+        if: inputs.escenario == 'caida-servicio'
+        run: |
+          kubectl -n "$NS" scale "deployment/$APP" --replicas=0
+          kubectl -n "$NS" wait --for=delete pod -l app="$APP" --timeout=120s || true
+          echo "Microservicio sin pods: $(date -u +%H:%M:%S) UTC"
+
+      - name: Verificar alerta MicroservicioCaido en Prometheus
+        if: inputs.escenario == 'caida-servicio'
+        run: |
+          kubectl -n "$NS" port-forward svc/prometheus 19090:9090 >/dev/null 2>&1 &
+          sleep 5
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19090/api/v1/alerts \
+              | jq -e '.data.alerts | any(.labels.alertname == "MicroservicioCaido" and .state == "firing")'; then
+              echo "OK: alerta MicroservicioCaido activa"
+              echo "ALERTA_DETECTADA=$(date -u +%H:%M:%S)" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "Esperando alerta... ($i/30)"
+            sleep 10
+          done
+          echo "ERROR: Prometheus no detecto la caida"
+          exit 1
+
+      - name: Restaurar servicio
+        if: always() && inputs.escenario == 'caida-servicio'
+        run: |
+          kubectl -n "$NS" scale "deployment/$APP" --replicas=1
+          kubectl -n "$NS" rollout status "deployment/$APP" --timeout=300s
+          {
+            echo "## Prueba: caida del servicio"
+            echo ""
+            echo "| Paso | Resultado |"
+            echo "| --- | --- |"
+            echo "| Replicas en 0 | Servicio sin pods |"
+            echo "| Alerta MicroservicioCaido | Activa a las ${ALERTA_DETECTADA:-no detectada} UTC |"
+            echo "| Restauracion | 1 replica disponible |"
+          } >> "$GITHUB_STEP_SUMMARY"
