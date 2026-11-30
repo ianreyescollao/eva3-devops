@@ -26,8 +26,7 @@
 12. [Trazabilidad y estrategia de ramas](#12-trazabilidad-y-estrategia-de-ramas)
 13. [Indicadores de evaluación](#13-indicadores-de-evaluación)
 14. [Verificación y evidencias](#14-verificación-y-evidencias)
-15. [Declaración de uso de inteligencia artificial](#15-declaración-de-uso-de-inteligencia-artificial)
-16. [Conclusiones y reflexiones individuales](#16-conclusiones-y-reflexiones-individuales)
+15. [Conclusiones y reflexiones individuales](#15-conclusiones-y-reflexiones-individuales)
 
 ## 1. Descripción del proyecto
 
@@ -421,21 +420,7 @@ La tabla relaciona las evidencias disponibles con los indicadores de la rúbrica
 | Capturas | `Evidencia/eks/` |
 
 
-## 15. Declaración de uso de inteligencia artificial
-
-| Herramienta | Uso | Partes del proyecto |
-|---|---|---|
-| Claude (Anthropic), modelo Claude Opus 5.5 | Apoyo en la redacción de manifiestos Kubernetes, del script `scripts/desplegar-eks.sh`, del job `deploy-eks`, del workflow de pruebas de fallas y de la documentación de EKS (`docs/despliegue-eks.md` y secciones 5.1, 6, 8, 11, 13 y 14 de este README) | Despliegue en AWS EKS y documentación asociada |
-
-Criterios aplicados:
-
-- Todo el contenido generado fue revisado por el equipo antes de integrarse mediante Pull Request.
-- La configuración se validó ejecutando el pipeline y las pruebas de fallas sobre el clúster EKS; las evidencias están en `Evidencia/eks/`.
-- Las decisiones de diseño (una réplica por el uso de H2, `emptyDir` por las restricciones de IAM del Learner Lab, exposición de API y Grafana por LoadBalancer) fueron revisadas y aceptadas por el equipo.
-
-Referencia: Anthropic. (2026). *Claude* (modelo Claude Opus 5.5) [Modelo de lenguaje de gran tamaño]. https://claude.ai
-
-## 16. Conclusiones y reflexiones individuales
+## 15. Conclusiones y reflexiones individuales
 
 ### Conclusión del equipo
 
