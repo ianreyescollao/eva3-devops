@@ -1,5 +1,5 @@
 
-name: CI - Calidad de Codigo
+name: CI - Calidad de Codigo examen
 
 on:
   push:
