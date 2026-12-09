@@ -1,0 +1,20 @@
+groups:
+  - name: alertas-microservicio
+    rules:
+      - alert: MicroservicioCaido
+        expr: up{job="msvc-ingrediente"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Microservicio no disponible"
+          description: "El microservicio Ingrediente lleva mas de un minuto sin responder."
+
+      - alert: CPUAlta
+        expr: process_cpu_usage{job="msvc-ingrediente"} > 0.80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumo elevado de CPU"
+          description: "El consumo de CPU supera el 80% durante cinco minutos."
