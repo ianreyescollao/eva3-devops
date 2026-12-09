@@ -1,4 +1,3 @@
-
 .git
 .github
 .idea
@@ -7,3 +6,6 @@ data
 *.iml
 *.log
 README.md
+.env
+.env.*
+!.env.example
