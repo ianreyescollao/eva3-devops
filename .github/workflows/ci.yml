@@ -560,6 +560,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           RUN_ID: ${{ github.run_id }}
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          BUILD_DURATION: ${{ needs.docker.outputs.build_duration }}
         run: ./scripts/desplegar-eks.sh
 
       # Metricas del pipeline en AWS CloudWatch y dashboard versionado en el repo.
