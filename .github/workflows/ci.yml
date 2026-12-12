@@ -93,7 +93,7 @@ jobs:
           PY
 
       - name: Publicar reporte JaCoCo
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: reporte-jacoco
@@ -196,7 +196,7 @@ jobs:
 
       - name: Publicar reporte de seguridad Trivy
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reporte-trivy
           path: reporte-trivy.txt
@@ -288,7 +288,7 @@ jobs:
 
       - name: Publicar reporte de pruebas de aceptacion
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reporte-aceptacion
           path: reporte-aceptacion.txt
@@ -484,7 +484,7 @@ jobs:
       # Conservar metricas como evidencia del pipeline
       - name: Publicar reporte de metricas CI/CD
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reporte-metricas-cicd
           path: metricas-cicd.prom
@@ -603,7 +603,7 @@ jobs:
 
       - name: Publicar estado del cluster
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: estado-eks
           path: estado-eks.txt
