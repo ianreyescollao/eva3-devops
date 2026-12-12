@@ -21,8 +21,15 @@ availabilityZones:
   - us-east-1a
   - us-east-1b
 
+
+# Sin NAT Gateway: los nodos van en subredes publicas y no lo necesitan.
+# Evita un costo por hora que corre aunque el cluster no se use.
+vpc:
+  nat:
+    gateway: Disable
+
 iam:
-  serviceRoleARN: arn:aws:iam::065027414222:role/LabRole
+  serviceRoleARN: arn:aws:iam::243971632750:role/LabRole
   withOIDC: false
 
 managedNodeGroups:
@@ -35,7 +42,7 @@ managedNodeGroups:
     labels:
       proyecto: cocinapp
     iam:
-      instanceRoleARN: arn:aws:iam::065027414222:role/LabRole
+      instanceRoleARN: arn:aws:iam::243971632750:role/LabRole
 
 cloudWatch:
   clusterLogging:

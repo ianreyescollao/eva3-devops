@@ -1,0 +1,57 @@
+# Escalabilidad automatica de msvc-ingrediente
+# Requiere metrics-server en el cluster (lo instala eksctl o scripts/desplegar-eks.sh).
+# El HPA mide el uso de CPU respecto del "requests.cpu" del contenedor (250m):
+# sobre 70% de uso promedio agrega pods, bajo ese umbral los retira.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: msvc-ingrediente
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: msvc-ingrediente
+  # Minimo 2 pods: si uno cae, el otro sigue atendiendo (alta disponibilidad)
+  minReplicas: 2
+  # Maximo 4: limite seguro para 2 nodos t3.medium del Learner Lab
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    scaleUp:
+      # Escala rapido ante picos: hasta 2 pods nuevos por minuto
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      # Espera 5 minutos antes de retirar pods, evita subir y bajar en loop
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+---
+# Durante mantenciones del cluster (ej. drenar un nodo) siempre queda
+# al menos 1 pod atendiendo
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: msvc-ingrediente
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: msvc-ingrediente
