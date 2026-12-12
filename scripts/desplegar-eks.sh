@@ -140,6 +140,13 @@ if [ -n "${GHCR_PULL_TOKEN:-}" ]; then
     --dry-run=client -o yaml | kubectl apply -f -
 fi
 
+# 1b. metrics-server: el HPA lo necesita para leer CPU y memoria de los pods
+if ! kubectl -n kube-system get deployment metrics-server >/dev/null 2>&1; then
+  log "Instalando metrics-server"
+  kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+fi
+kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
+
 # 2. Configuracion de observabilidad reutilizada desde monitoring/
 kubectl -n "$NS" create configmap loki-config \
   --from-file=loki.yml="$RAIZ/monitoring/loki/loki.yml" \
@@ -251,7 +258,7 @@ publicar_metricas 1 "$DURACION"
 URL_API="$(kubectl -n "$NS" get svc "$APP" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' || true)"
 URL_GRAFANA="$(kubectl -n "$NS" get svc grafana -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' || true)"
 
-kubectl -n "$NS" get deployments,pods,svc -o wide
+kubectl -n "$NS" get deployments,pods,svc,hpa,pdb -o wide
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
