@@ -29,6 +29,7 @@ COMMIT_SHA="${COMMIT_SHA:-$(git -C "$RAIZ" rev-parse HEAD 2>/dev/null || echo de
 COVERAGE="${COVERAGE:-NaN}"
 BRANCH="${BRANCH:-main}"
 RUN_ID="${RUN_ID:-0}"
+BUILD_DURATION="${BUILD_DURATION:-NaN}"
 ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-300s}"
 
 PF_PIDS=()
@@ -66,6 +67,7 @@ publicar_metricas() {
 # HELP cicd_test_coverage_percent Cobertura de lineas JaCoCo
 # TYPE cicd_test_coverage_percent gauge
 cicd_test_coverage_percent $COVERAGE
+cicd_build_duration_seconds $BUILD_DURATION
 # HELP cicd_deployment_duration_seconds Duracion del despliegue hasta disponibilidad de la API
 # TYPE cicd_deployment_duration_seconds gauge
 cicd_deployment_duration_seconds $duracion
