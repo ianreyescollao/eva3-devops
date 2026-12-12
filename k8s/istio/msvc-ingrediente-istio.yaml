@@ -1,0 +1,67 @@
+# Malla de servicios Istio para msvc-ingrediente
+#
+# Requisitos: Istio instalado en el cluster (istioctl install) y el pod con la
+# etiqueta sidecar.istio.io/inject: "true" (ver k8s/app/msvc-ingrediente.yaml),
+# que agrega el proxy Envoy al lado del contenedor de la app.
+#
+# - Gateway: punto de entrada externo, usa el istio-ingressgateway (LoadBalancer de AWS).
+# - VirtualService: reglas de ruteo, reintentos y timeout hacia el microservicio.
+# - DestinationRule: balanceo de carga entre las replicas y expulsion de pods con fallas.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: cocinapp-gateway
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "*"
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: msvc-ingrediente
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - cocinapp-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /api/ingredientes
+        - uri:
+            prefix: /actuator/health
+      route:
+        - destination:
+            host: msvc-ingrediente
+            port:
+              number: 80
+      # Si una replica responde con error, Envoy reintenta en otra
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: 5xx,connect-failure,reset
+      timeout: 10s
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: msvc-ingrediente
+spec:
+  host: msvc-ingrediente
+  trafficPolicy:
+    # Reparte las peticiones por igual entre las replicas que crea el HPA
+    loadBalancer:
+      simple: ROUND_ROBIN
+    # Saca temporalmente del balanceo a un pod que falla 5 veces seguidas
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 60s
+      maxEjectionPercent: 50
