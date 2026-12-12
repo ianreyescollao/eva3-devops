@@ -10,8 +10,12 @@ RUN mvn -B clean package
 
 # ---------- Etapa 2: ejecucion ----------
 FROM eclipse-temurin:21-jre
-# Usuario sin privilegios con UID numerico (Kubernetes lo valida con runAsNonRoot)
-RUN groupadd --system --gid 10001 app \
+# Parches de seguridad del sistema operativo (Trivy bloquea HIGH/CRITICAL con fix disponible)
+# y usuario sin privilegios con UID numerico (Kubernetes lo valida con runAsNonRoot)
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 app \
  && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=build --chown=app:app /app/target/*.jar app.jar
