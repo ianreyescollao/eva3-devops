@@ -8,8 +8,8 @@ metadata:
   labels:
     app: msvc-ingrediente
 spec:
-  # Una replica: la base H2 es embebida y local a cada pod
-  replicas: 1
+  # Sin "replicas": la cantidad de pods la controla el HPA (k8s/app/hpa.yaml).
+  # Si se fija aqui, cada despliegue la resetearia y pelearia con el HPA.
   revisionHistoryLimit: 5
   # Si el pod no queda listo en este tiempo el rollout se marca fallido
   progressDeadlineSeconds: 240
@@ -27,6 +27,13 @@ spec:
       labels:
         app: msvc-ingrediente
     spec:
+      # La imagen corre con el usuario 10001 (ver Dockerfile); Kubernetes
+      # rechaza el pod si intentara correr como root
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
       imagePullSecrets:
         # Opcional: solo se crea si el paquete GHCR es privado
         - name: ghcr-pull
@@ -59,6 +66,8 @@ spec:
               memory: 768Mi
           securityContext:
             allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           # Spring Boot habilita estos endpoints al detectar Kubernetes
           startupProbe:
             httpGet:
