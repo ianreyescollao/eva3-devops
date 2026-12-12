@@ -279,6 +279,21 @@ jobs:
           docker compose logs
           exit 1
 
+      # Pruebas de aceptacion: flujo completo de usuario sobre la imagen real.
+      # Si fallan, este job falla y deploy-eks (que depende de el) no se ejecuta.
+      - name: Pruebas de aceptacion de la API
+        run: |
+          chmod +x scripts/pruebas-aceptacion.sh
+          ./scripts/pruebas-aceptacion.sh http://localhost:8080 | tee reporte-aceptacion.txt
+
+      - name: Publicar reporte de pruebas de aceptacion
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reporte-aceptacion
+          path: reporte-aceptacion.txt
+          if-no-files-found: warn
+
       # Calcular duracion hasta que la API este disponible
       - name: Calcular tiempo de despliegue
         run: |
@@ -547,13 +562,38 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: ./scripts/desplegar-eks.sh
 
+      # Metricas del pipeline en AWS CloudWatch y dashboard versionado en el repo.
+      # Corre siempre (exito o falla) para registrar tambien los despliegues fallidos.
+      - name: Publicar metricas y dashboard en CloudWatch
+        if: always()
+        env:
+          BUILD_DURATION: ${{ needs.docker.outputs.build_duration }}
+          COVERAGE: ${{ needs.pruebas.outputs.coverage }}
+          EXITO: ${{ job.status == 'success' && '1' || '0' }}
+        run: |
+          publicar() {
+            aws cloudwatch put-metric-data --namespace CocinApp/CICD \
+              --dimensions Entorno=eks --metric-name "$1" --unit "$2" --value "$3" \
+              && echo "Metrica $1 = $3" || echo "WARN: no se pudo publicar $1"
+          }
+          es_numero() { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]]; }
+
+          es_numero "$BUILD_DURATION" && publicar BuildDurationSeconds Seconds "$BUILD_DURATION"
+          es_numero "$COVERAGE" && publicar TestCoveragePercent Percent "$COVERAGE"
+          publicar DeploymentSuccess Count "$EXITO"
+          publicar DeploymentFailure Count "$((1 - EXITO))"
+
+          aws cloudwatch put-dashboard --dashboard-name cocinapp-eks \
+            --dashboard-body file://monitoring/cloudwatch/dashboard.json \
+            && echo "Dashboard cocinapp-eks actualizado" || echo "WARN: no se pudo actualizar el dashboard"
+
       # Evidencia del estado del cluster en cada ejecucion
       - name: Guardar estado del cluster
         if: always()
         run: |
           {
             echo "# Estado EKS - commit $GITHUB_SHA - run $GITHUB_RUN_ID"
-            kubectl -n cocinapp get deployments,pods,svc -o wide
+            kubectl -n cocinapp get deployments,pods,svc,hpa,pdb -o wide
             echo
             kubectl -n cocinapp rollout history deployment/msvc-ingrediente
             echo
