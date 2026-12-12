@@ -1,0 +1,68 @@
+{
+  "widgets": [
+    {
+      "type": "text", "x": 0, "y": 0, "width": 24, "height": 2,
+      "properties": { "markdown": "# CocinApp - msvc-ingrediente en EKS\nMetricas del pipeline CI/CD (enviadas por GitHub Actions) y del cluster (Container Insights)." }
+    },
+    {
+      "type": "metric", "x": 0, "y": 2, "width": 6, "height": 6,
+      "properties": {
+        "title": "Tiempo de build Docker (s)", "view": "timeSeries", "region": "us-east-1", "stat": "Average", "period": 300,
+        "metrics": [["CocinApp/CICD", "BuildDurationSeconds", "Entorno", "eks"]]
+      }
+    },
+    {
+      "type": "metric", "x": 6, "y": 2, "width": 6, "height": 6,
+      "properties": {
+        "title": "Cobertura de tests JaCoCo (%)", "view": "singleValue", "region": "us-east-1", "stat": "Average", "period": 86400,
+        "metrics": [["CocinApp/CICD", "TestCoveragePercent", "Entorno", "eks"]]
+      }
+    },
+    {
+      "type": "metric", "x": 12, "y": 2, "width": 6, "height": 6,
+      "properties": {
+        "title": "Despliegues exitosos vs fallidos", "view": "bar", "region": "us-east-1", "stat": "Sum", "period": 86400,
+        "metrics": [
+          ["CocinApp/CICD", "DeploymentSuccess", "Entorno", "eks", { "label": "Exitosos" }],
+          ["CocinApp/CICD", "DeploymentFailure", "Entorno", "eks", { "label": "Fallidos" }]
+        ]
+      }
+    },
+    {
+      "type": "metric", "x": 18, "y": 2, "width": 6, "height": 6,
+      "properties": {
+        "title": "Disponibilidad: pods en ejecucion", "view": "timeSeries", "region": "us-east-1", "stat": "Average", "period": 60,
+        "metrics": [["ContainerInsights", "service_number_of_running_pods", "Service", "msvc-ingrediente", "ClusterName", "cocinapp-eks", "Namespace", "cocinapp"]]
+      }
+    },
+    {
+      "type": "metric", "x": 0, "y": 8, "width": 12, "height": 6,
+      "properties": {
+        "title": "CPU del microservicio (%) - umbral HPA 70%", "view": "timeSeries", "region": "us-east-1", "stat": "Average", "period": 60,
+        "metrics": [["ContainerInsights", "pod_cpu_utilization", "PodName", "msvc-ingrediente", "ClusterName", "cocinapp-eks", "Namespace", "cocinapp"]],
+        "annotations": { "horizontal": [{ "label": "Umbral HPA", "value": 70 }] }
+      }
+    },
+    {
+      "type": "metric", "x": 12, "y": 8, "width": 12, "height": 6,
+      "properties": {
+        "title": "Memoria del microservicio (%)", "view": "timeSeries", "region": "us-east-1", "stat": "Average", "period": 60,
+        "metrics": [["ContainerInsights", "pod_memory_utilization", "PodName", "msvc-ingrediente", "ClusterName", "cocinapp-eks", "Namespace", "cocinapp"]]
+      }
+    },
+    {
+      "type": "metric", "x": 0, "y": 14, "width": 12, "height": 6,
+      "properties": {
+        "title": "Reinicios de contenedores (errores)", "view": "timeSeries", "region": "us-east-1", "stat": "Sum", "period": 300,
+        "metrics": [["ContainerInsights", "pod_number_of_container_restarts", "PodName", "msvc-ingrediente", "ClusterName", "cocinapp-eks", "Namespace", "cocinapp"]]
+      }
+    },
+    {
+      "type": "metric", "x": 12, "y": 14, "width": 12, "height": 6,
+      "properties": {
+        "title": "Nodos del cluster", "view": "singleValue", "region": "us-east-1", "stat": "Average", "period": 300,
+        "metrics": [["ContainerInsights", "cluster_node_count", "ClusterName", "cocinapp-eks"]]
+      }
+    }
+  ]
+}
